@@ -62,7 +62,7 @@ exports.apply = function apply(ctx) {
     }
     async post() {
       const { headers, body } = this.request;
-      if (headers['x-hydro-theme-studio'] !== 'save' || !jsonType(headers) || !sameSite(headers)) {
+      if (headers[themeCore.adminHeader] !== 'save' || !jsonType(headers) || !sameSite(headers)) {
         this.response.status = 403;
         this.response.body = { message: '请从本站控制面板提交。' };
         return;
@@ -100,7 +100,7 @@ exports.apply = function apply(ctx) {
     }
     async post() {
       const { headers } = this.request;
-      if (headers['x-hydro-theme-studio'] !== 'upload' || !/^multipart\/form-data(?:;|$)/i.test(headers['content-type'] || '') || !sameSite(headers)) {
+      if (headers[themeCore.adminHeader] !== 'upload' || !/^multipart\/form-data(?:;|$)/i.test(headers['content-type'] || '') || !sameSite(headers)) {
         this.response.status = 403;
         this.response.body = { message: '请从本站控制面板上传主题包。' };
         return;
@@ -172,7 +172,7 @@ exports.apply = function apply(ctx) {
     }
     async post() {
       const { headers, body } = this.request;
-      const ajax = headers['x-hydro-theme-studio'] === 'emergency' && jsonType(headers) && sameSite(headers);
+      const ajax = headers[themeCore.adminHeader] === 'emergency' && jsonType(headers) && sameSite(headers);
       const form = /^application\/(?:x-www-form-urlencoded|multipart\/form-data)(?:;|$)/i.test(headers['content-type'] || '')
         && body?.confirm === 'native' && sameSite(headers);
       if (!ajax && !form) {

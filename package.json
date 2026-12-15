@@ -1,6 +1,6 @@
 {
   "name": "hydro-theme-studio",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "private": true,
   "description": "HydroOJ 非侵入式主题列表管理：用户自选主题、限定日期主题与 CSS 主题包",
   "license": "MPL-2.0",

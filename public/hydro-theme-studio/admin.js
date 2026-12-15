@@ -7,42 +7,50 @@
   // Preserve the chosen input mode while a date is incomplete and rows are reordered.
   const annualMode = new WeakMap();
   const $ = selector => root.querySelector(selector);
-  let draft, revision, selected, timeOffset, dirty = false, saving = false;
+  let draft, revision, selected, timeOffset, dirty = false, busy = false;
   const now = () => api.beijing(Date.now() + timeOffset);
   const chosen = () => draft.themes.find(t => t.id === selected);
   const esc = value => String(value).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  async function request(payload) {
-    const options = { mode: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } };
-    if (payload) {
+  async function request(target, action, payload) {
+    const headers = { Accept: 'application/json' };
+    const options = { mode: 'same-origin', cache: 'no-store', headers };
+    if (action) {
       options.method = 'POST';
-      options.headers['Content-Type'] = 'application/json';
-      options.headers['X-Hydro-ThemeStudio'] = 'save';
-      options.body = JSON.stringify(payload);
+      headers[api.adminHeader] = action;
+      if (action === 'upload') {
+        // The browser supplies the multipart boundary.
+        options.body = payload;
+      } else {
+        headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(payload);
+      }
     }
-    const res = await fetch(url, options);
-    const result = await res.json();
-    if (!res.ok || !Number.isInteger(result.revision)) {
-      throw new Error(result.message || '请求失败，请检查登录状态和系统编辑权限。');
+    const res = await fetch(target, options);
+    const result = await res.json().catch(() => null);
+    const valid = action === 'upload' ? result?.theme : Number.isSafeInteger(result?.revision);
+    if (!res.ok || !valid) {
+      if (result?.message) throw new Error(result.message);
+      if (res.status === 413) throw new Error('提交内容过大，请检查文件大小和服务器上传限制。');
+      throw new Error(`请求失败（HTTP ${res.status}），请检查登录状态和系统编辑权限。`);
     }
     return result;
   }
   async function uploadPackage(file) {
     const form = new FormData();
     form.append('file', file, file.name);
-    const res = await fetch(root.dataset.upload, {
-      method: 'POST', mode: 'same-origin', cache: 'no-store',
-      headers: { Accept: 'application/json', 'X-Hydro-ThemeStudio': 'upload' }, body: form,
-    });
-    const result = await res.json().catch(() => ({}));
-    if (!res.ok || !result.theme) throw new Error(result.message || '上传失败，请检查登录状态和系统编辑权限。');
+    const result = await request(root.dataset.upload, 'upload', form);
     return api.theme(result.theme);
   }
+  function setBusy(value) {
+    busy = value;
+    $('#hts-form').disabled = busy;
+    $('#hts-save').disabled = busy || !dirty;
+  }
   async function emergencyRestore() {
-    if (saving || !confirm('立即恢复 Hydro 原生浅色并关闭限定主题？主题库和规则会保留，所有用户当前的主题选择会重置。')) return;
-    saving = true;
-    $('#hts-form').disabled = true;
-    $('#hts-save').disabled = true;
+    const warning = dirty && !offline ? '当前未保存的草稿将被丢弃。' : '';
+    if (busy || !confirm(`${warning}立即恢复 Hydro 原生浅色并关闭限定主题？已保存的主题库和规则会保留，所有用户当前的主题选择会重置。`)) return;
+    setBusy(true);
     try {
       if (offline) {
         draft = { ...draft, enabled: false, defaultTheme: 'native:light' };
@@ -51,13 +59,7 @@
         message('模拟恢复成功：原生浅色、限定主题关闭；刷新后重置。');
       } else {
         message('正在恢复原生主题…');
-        const res = await fetch(root.dataset.emergency, {
-          method: 'POST', mode: 'same-origin', cache: 'no-store',
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Hydro-ThemeStudio': 'emergency' },
-          body: JSON.stringify({ confirm: 'native' }),
-        });
-        const result = await res.json().catch(() => ({}));
-        if (!res.ok || !Number.isInteger(result.revision)) throw new Error(result.message || '请求失败');
+        const result = await request(root.dataset.emergency, 'emergency', { confirm: 'native' });
         revision = result.revision;
         timeOffset = result.now - Date.now();
         draft = api.config(result.config);
@@ -70,9 +72,7 @@
     } catch (e) {
       message(`紧急恢复失败：${e.message}。请直接打开独立恢复页：${offline ? '/manage/theme-studio/emergency' : root.dataset.emergency}`, true);
     } finally {
-      saving = false;
-      $('#hts-form').disabled = false;
-      $('#hts-save').disabled = !dirty;
+      setBusy(false);
     }
   }
 
@@ -82,7 +82,7 @@
   }
   function changed() {
     dirty = true;
-    $('#hts-save').disabled = false;
+    $('#hts-save').disabled = busy;
     message('有未保存的更改');
     simulate();
   }
@@ -94,13 +94,22 @@
     for (const t of draft.themes) {
       const kind = t.kind === 'css' ? 'CSS' : '配色';
       const base = t.base === 'dark' ? '深色' : '浅色';
-      const limited = draft.schedule.some(r => r.theme === t.id) ? ' · 限定' : '';
-      select.add(new Option(`${t.name} · ${kind} · ${base}${limited} · ${t.id}`, t.id));
+      const limited = draft.schedule.some(r => r.theme === t.id);
+      const tag = limited ? ' · 限定' : t.id === draft.defaultTheme ? ' · 默认' : '';
+      const option = new Option(`${t.name} · ${kind} · ${base}${tag} · ${t.id}`, t.id);
+      if (select.id === 'hts-default') option.disabled = limited;
+      else if (select.dataset.key === 'theme') option.disabled = t.id === draft.defaultTheme;
+      select.add(option);
     }
     select.value = id;
   }
   function updateChoices() {
     for (const select of root.querySelectorAll('select')) options(select, select.value);
+  }
+  function redrawSchedule() {
+    options($('#hts-default'), draft.defaultTheme);
+    options($('#hts-theme'), selected);
+    drawRules();
   }
   function cssInfo(t) {
     const bytes = new TextEncoder().encode(t.css || '').length;
@@ -235,6 +244,7 @@
         } else if (key === 'priority') rule.priority = el.valueAsNumber;
         else if (key === 'enabled') rule.enabled = el.checked;
         else if (key) rule[key] = el.value;
+        if (key === 'theme') updateChoices();
         changed();
       };
       for (const btn of row.querySelectorAll('[data-move]')) {
@@ -249,7 +259,7 @@
       row.querySelector('[data-delete]').onclick = () => {
         if (!confirm(`删除限定规则 ${i + 1}？保存后生效。`)) return;
         draft.schedule.splice(i, 1);
-        drawRules();
+        redrawSchedule();
         changed();
       };
       list.append(row);
@@ -302,7 +312,8 @@
     input.onchange = async () => {
       const file = input.files[0];
       input.value = '';
-      if (!file || saving) return;
+      if (!file || busy) return;
+      setBusy(true);
       try {
         if (restore) {
           if (file.size > 2 * 1024 * 1024 || !/\.json$/i.test(file.name)) throw new Error('请选择不超过 2 MiB 的 JSON 备份。');
@@ -334,18 +345,17 @@
           addTheme(t);
         } else throw new Error('请选择 .zip 主题包、.css 文件或 .json 配色文件。');
       } catch (e) { message(`导入失败：${e.message}`, true); }
+      finally { setBusy(false); }
     };
   }
   async function save() {
-    if (saving) return;
-    saving = true;
-    $('#hts-form').disabled = true;
-    $('#hts-save').disabled = true;
+    if (busy) return;
+    setBusy(true);
     try {
       const config = api.config(draft);
       message('正在保存…');
       if (!offline) {
-        const result = await request({ revision, config });
+        const result = await request(url, 'save', { revision, config });
         revision = result.revision;
         timeOffset = result.now - Date.now();
         window.dispatchEvent(new Event('hydro-theme-studio-saved'));
@@ -356,15 +366,13 @@
       message(offline ? '模拟保存成功，刷新后重置。' : '已保存，前台将自动更新。');
     } catch (e) { message(`未保存：${e.message}`, true); }
     finally {
-      saving = false;
-      $('#hts-form').disabled = false;
-      $('#hts-save').disabled = !dirty;
+      setBusy(false);
     }
   }
 
   function bind() {
     $('#hts-enabled').onchange = e => { draft.enabled = e.target.checked; changed(); };
-    $('#hts-default').onchange = e => { draft.defaultTheme = e.target.value; changed(); };
+    $('#hts-default').onchange = e => { draft.defaultTheme = e.target.value; updateChoices(); changed(); };
     $('#hts-theme').onchange = e => { selected = e.target.value; drawTheme(); };
     $('#hts-name').oninput = e => {
       chosen().name = e.target.value;
@@ -417,9 +425,10 @@
     bindFile('#hts-backup-file', true);
     $('#hts-add').onclick = () => {
       if (draft.schedule.length >= api.maxRules) return message(`最多 ${api.maxRules} 条限定规则。`, true);
+      if (selected === draft.defaultTheme) return message('当前编辑的主题已设为默认。请先更换默认主题或选择其他主题再添加限定规则。', true);
       const today = now().slice(0, 10);
       draft.schedule.push({ enabled: true, theme: selected, start: today, end: today, startTime: '00:00', endTime: '23:59', priority: 0 });
-      drawRules();
+      redrawSchedule();
       changed();
       $('#hts-rules').lastElementChild.scrollIntoView({ block: 'nearest' });
     };
@@ -438,7 +447,7 @@
   async function init() {
     const demoTheme = offline && window.HYDRO_THEME_STUDIO_DEMO_THEME ? api.theme(window.HYDRO_THEME_STUDIO_DEMO_THEME) : null;
     const demoConfig = demoTheme ? { ...api.defaults, themes: [...api.defaults.themes, demoTheme] } : api.defaults;
-    const data = offline ? { revision: 0, config: demoConfig, now: Date.now() } : await request();
+    const data = offline ? { revision: 0, config: demoConfig, now: Date.now() } : await request(url);
     timeOffset = data.now - Date.now();
     draft = api.config(data.config);
     revision = data.revision;

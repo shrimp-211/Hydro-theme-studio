@@ -1,4 +1,4 @@
-# Hydro Theme Studio 5.0.0 · 非侵入式主题列表与限定主题
+# Hydro Theme Studio 5.0.1 · 非侵入式主题列表与限定主题
 
 入口：**控制面板 → 属性 → 全站主题管理**（`/manage/theme-studio`）。仅具有系统编辑权限 `PRIV_EDIT_SYSTEM` 的管理员可读写配置。
 
@@ -10,6 +10,12 @@
 - 用户可在限定期间自行换回其他主题；限定结束时自动恢复用户之前的配置（不会把限定主题永久写入偏好）。
 
 **先体验**：完整解压后打开 `preview.html`。离线演示包含内置的两个 CSS 主题与可编辑示例，可以修改 CSS、调整限定规则、模拟保存和紧急恢复。演示不连接 Hydro，刷新后重置；ZIP 上传、图片加载和主题包下载需要在 Hydro 中运行。
+
+## 5.0.1 控制面板修复
+
+- 修正 5.0.0 管理页面提交请求头的拼写。保存、ZIP 上传和紧急恢复统一发送 `X-Hydro-Theme-Studio`，并保留原有的管理员权限、同源和请求类型校验。
+- 上传或导入期间暂停保存，避免覆盖草稿。默认主题与限定规则冲突的选项会被禁用。
+- 从 5.0.0 升级时保留 `data/`。若旧页面还有未保存的编辑，先导出草稿。更新后重启 Hydro，再重新打开控制面板。如有反向代理，请确保其转发上述请求头。
 
 ## 非侵入式保证
 
@@ -59,11 +65,11 @@
 ### 安装
 
 1. 确认服务器没有同时加载其他同名插件或旧单文件版：原始单文件版先备份并移出 `frontend/`；2.0/3.0/4.0 以及旧名 `hydro-calendar` 插件先备份并移出扫描目录，**不要同时加载两版**。
-2. 上传 `hydro-theme-studio-5.0.0.zip` 至主目录，整目录安装：
+2. 上传 `hydro-theme-studio-5.0.1.zip` 至主目录，整目录安装：
 
 ```sh
 cd "$HOME"
-unzip hydro-theme-studio-5.0.0.zip
+unzip hydro-theme-studio-5.0.1.zip
 # 确认 $HOME/hydro-theme-studio 直接包含 index.js、package.json、lib/、public/、templates/
 hydrooj addon add "$HOME/hydro-theme-studio"
 hydrooj addon list
@@ -92,7 +98,7 @@ cp -a "$HOME/hydro-calendar" "$HOME/hydro-calendar.backup"
 hydrooj addon remove "$HOME/hydro-calendar"
 mv "$HOME/hydro-calendar" "$HOME/hydro-calendar.disabled"
 # 3. 解压新包并迁移私有数据
-cd "$HOME" && unzip hydro-theme-studio-5.0.0.zip
+cd "$HOME" && unzip hydro-theme-studio-5.0.1.zip
 cp -a "$HOME/hydro-calendar.disabled/data" "$HOME/hydro-theme-studio/data"  # 旧目录没有 data/ 时跳过
 # 4. 注册新插件并重启
 hydrooj addon add "$HOME/hydro-theme-studio"
@@ -116,7 +122,7 @@ pm2 restart hydrooj
 
 ## 测试与验收
 
-- 在解压目录运行 `node --test test.cjs`（推荐 Node.js 22+）。共 17 项：内置双主题默认值、用户偏好/限定自动生效/手动换回/到期恢复、跨年与闰日定时、配置校验、CSS 白名单与内联 SVG 限制、ZIP 解析/写入与恶意包拒绝、上传/保存/素材读取/下载权限、`/set_theme` 私有偏好与用户隔离、偏好设置隔离、私有文件存储跨重载与删除后默认恢复、紧急恢复、管理页 CSS 隔离与前台主题菜单/同步。测试不提供 `ctx.db`，任何数据库访问都会失败；仍使用模拟接口，不等于真实 Hydro 服务器联调。
+- 在解压目录运行 `node --test test.cjs`（推荐 Node.js 22+）。共 18 项，覆盖管理页面实际生成的保存、上传和紧急恢复请求、保存失败后的重试、内置双主题默认值、用户偏好/限定自动生效/手动换回/到期恢复、跨年与闰日定时、配置校验、CSS 白名单与内联 SVG 限制、ZIP 解析/写入与恶意包拒绝、上传/保存/素材读取/下载权限、`/set_theme` 私有偏好与用户隔离、偏好设置隔离、私有文件存储跨重载与删除后默认恢复、紧急恢复、管理页 CSS 隔离与前台主题菜单/同步。测试不提供 `ctx.db`，任何数据库访问都会失败；仍使用模拟接口，不等于真实 Hydro 服务器联调。
 - 上线验收：先备份插件目录和 `data/`；用普通账号在页脚主题菜单切换到原生深色，刷新后保持，另一个账号和访客不受影响，确认 MongoDB 没有新增集合或用户 `theme` 更新。将北京时间设在 `xmas-night` 日期内，确认未选择的用户自动显示暗夜·圣诞，点击其他主题后立即换回且限定结束后保持；未手动选择的用户限定结束后恢复原选择。上传 `examples/spring-css.zip` 检查素材与下载；测试紧急恢复按钮与 `/manage/theme-studio/emergency`。卸载后确认原生主题菜单、`/set_theme/light`、用户记录与数据库均无插件残留。
 - 故障处理：检查 `hydrooj addon list`、`pm2 logs hydrooj --lines 80 --nostream`、系统编辑权限、`/hydro-theme-studio/presets.js`、`/hydro-theme-studio/admin.js`、`/hydro-theme-studio/core.js`、`/hydro-theme-studio/admin.css` 是否可加载、静态缓存与反向代理 Host。保存失败检查插件目录写权限（运行 Hydro 的用户需能写 `data/`）。任何主题遮挡页面时打开 `/manage/theme-studio/emergency` 恢复。
 

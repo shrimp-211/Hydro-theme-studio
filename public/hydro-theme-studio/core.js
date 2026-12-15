@@ -1,6 +1,7 @@
 // Shared by the Hydro handler, the control panel and the offline preview.
 (() => {
   'use strict';
+  const adminHeader = 'x-hydro-theme-studio';
   const maxThemes = 64, maxRules = 200;
   const maxCssBytes = 256 * 1024, maxTotalCssBytes = 1024 * 1024;
   const maxAssets = 24, maxAssetBytes = 1024 * 1024, maxTotalAssetBytes = 4 * 1024 * 1024;
@@ -433,7 +434,7 @@
     }`;
   }
   const api = {
-    defaults, nativeThemes, mimeByExt, maxThemes, maxRules, maxCssBytes, maxTotalCssBytes, maxAssets,
+    adminHeader, defaults, nativeThemes, mimeByExt, maxThemes, maxRules, maxCssBytes, maxTotalCssBytes, maxAssets,
     maxAssetBytes, maxTotalAssetBytes, config, theme, manifest, asset, processCss, normalizeCss,
     beijing, ruleMatches, ruleKey, select, isLimitedTheme, availableThemes, resolveTheme,
     resolveUserTheme, selectUserTheme, userPreference, toConfigId, toChoiceId, css, assetHashes,

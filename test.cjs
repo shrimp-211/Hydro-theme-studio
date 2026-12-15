@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { File } = require('node:buffer');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -388,8 +389,88 @@ test('control panel registration, GET/POST permission and request validation', a
   await assert.rejects(admin(null, null, false), /forbidden/);
   await assert.rejects(admin({}, null, false), /forbidden/);
   assert.equal((await admin({}, {})).status, 403);
+  const headers = { 'x-hydro-theme-studio': 'save', 'content-type': 'application/json' };
+  for (const invalid of [{ 'sec-fetch-site': 'cross-site' }, { 'content-type': 'text/plain' }, { 'x-hydro-theme-studio': 'upload' }]) {
+    assert.equal((await admin({ revision: 0, config: defaults() }, { ...headers, ...invalid })).status, 403);
+  }
   assert.equal((await admin({ revision: 0, config: {} })).status, 400);
   assert.equal((await admin()).template, 'manage_theme_studio.html');
+});
+
+test('control panel sends browser requests accepted by save, ZIP upload and emergency handlers', async () => {
+  const fx = fixture();
+  fx.setDoc({ revision: 0, config: { ...defaults(), schedule: [] } });
+  const nodes = new Map();
+  function field(selector) {
+    if (!nodes.has(selector)) nodes.set(selector, {
+      id: selector.slice(1), dataset: {}, value: '', classList: { add() {}, remove() {}, toggle() {} },
+      replaceChildren() {}, add() {},
+    });
+    return nodes.get(selector);
+  }
+  const root = {
+    dataset: { url: '/manage/theme-studio', upload: '/manage/theme-studio/upload', emergency: '/manage/theme-studio/emergency' },
+    hasAttribute: () => false, querySelector: field, querySelectorAll: () => [],
+  };
+  const initial = await fx.admin();
+  let rejectSave = true;
+  const fetch = async (url, options) => {
+    // Let Fetch normalize header names and generate the multipart boundary, as in a browser.
+    const req = new Request(new URL(url, 'https://hydro.test'), options);
+    const headers = Object.fromEntries(req.headers);
+    headers['sec-fetch-site'] = 'same-origin';
+    const route = Object.keys(fx.routes).find(name => fx.routes[name].url === url);
+    const method = req.method.toLowerCase();
+    if (method === 'get') return Response.json(initial.body);
+    if (rejectSave && url === root.dataset.url) return new Response('<html>Too large</html>', { status: 413 });
+    const request = { method, headers };
+    if (method === 'post' && url === root.dataset.upload) {
+      const file = (await req.formData()).get('file');
+      const filepath = path.join(fx.dataDir, 'upload.zip');
+      fs.writeFileSync(filepath, Buffer.from(await file.arrayBuffer()));
+      request.files = { file: { filepath, originalFilename: file.name, size: file.size } };
+    } else if (method === 'post') request.body = await req.json();
+    const h = fx.create(route, request);
+    await h.prepare();
+    await h[method]();
+    return Response.json(h.response.body, { status: h.response.status || 200 });
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'public/hydro-theme-studio/admin.js'), 'utf8'), {
+    window: { HydroThemeStudio: api, addEventListener() {}, dispatchEvent() {} },
+    document: { getElementById: () => root }, fetch, FormData, TextEncoder, Event,
+    Option: class {}, confirm: () => true, setInterval() {},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const message = () => field('#hts-message').textContent;
+  const save = field('#hts-save');
+  assert.equal(typeof save.onclick, 'function', root.textContent);
+  field('#hts-default').onchange({ target: { value: 'native:dark' } });
+  await save.onclick();
+  assert.match(message(), /提交内容过大/);
+  assert.equal(save.disabled, false);
+  assert.equal(fx.getDoc().revision, 0);
+  rejectSave = false;
+  await save.onclick();
+  assert.equal(fx.getDoc().config.defaultTheme, 'native:dark', message());
+  assert.equal(fx.getDoc().revision, 1);
+
+  const input = field('#hts-file');
+  input.files = [new File([makePackage()], 'spring.zip')];
+  field('#hts-enabled').onchange({ target: { checked: false } });
+  const pending = input.onchange();
+  assert.equal(field('#hts-form').disabled, true);
+  assert.equal(save.disabled, true);
+  await pending;
+  assert.equal(save.disabled, false, message());
+  await save.onclick();
+  assert.equal(fx.getDoc().config.themes.length, 3, message());
+  assert.equal(fx.getDoc().config.enabled, false);
+  assert.equal(fx.getDoc().revision, 2);
+
+  await field('#hts-emergency').onclick();
+  assert.equal(fx.getDoc().config.defaultTheme, 'native:light', message());
+  assert.equal(fx.getDoc().revision, 3);
+  assert.equal(save.disabled, true);
 });
 
 test('users choose their own theme; limited theme auto-applies, can be overridden and reverts', async () => {
