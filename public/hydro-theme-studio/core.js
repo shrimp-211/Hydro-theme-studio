@@ -5,21 +5,22 @@
   const maxCssBytes = 256 * 1024, maxTotalCssBytes = 1024 * 1024;
   const maxAssets = 24, maxAssetBytes = 1024 * 1024, maxTotalAssetBytes = 4 * 1024 * 1024;
   const offset = 8 * 3600000;
+  const presets = typeof module !== 'undefined' && module.exports
+    ? require('./presets')
+    : window.HydroThemeStudioPresets;
   // The colon separates Hydro's two native choices from any uploaded theme ID.
   const nativeThemes = [
-    { id: 'native:light', name: 'Hydro 原生浅色', base: 'light' },
-    { id: 'native:dark', name: 'Hydro 原生深色', base: 'dark' },
+    { id: 'native:light', choiceId: 'light', name: 'Hydro 原生浅色', base: 'light' },
+    { id: 'native:dark', choiceId: 'dark', name: 'Hydro 原生深色', base: 'dark' },
   ];
+  const reservedThemeIds = ['light', 'dark', 'default'];
   const defaults = {
     enabled: true,
     defaultTheme: 'native:light',
-    themes: [
-      { id: 'lantern', name: '灯火', base: 'light', accent: '#ac2537', deep: '#701b33', gold: '#ffda86', glow: '#ec704219' },
-      { id: 'frost', name: '冬霜', base: 'light', accent: '#116787', deep: '#192f58', gold: '#95f4e7', glow: '#46b8f426' },
-    ],
+    themes: presets,
     schedule: [
-      { theme: 'lantern', start: '2027-01-01', end: '2027-01-03', priority: 10, enabled: true },
-      { theme: 'frost', start: '12-24', end: '01-02', priority: 5, enabled: false },
+      { enabled: true, theme: 'xmas-night', start: '12-24', end: '12-25', startTime: '00:00', endTime: '23:59', priority: 5 },
+      { enabled: true, theme: 'xmas-newyear', start: '2026-12-31', end: '2027-01-03', startTime: '00:00', endTime: '23:59', priority: 10 },
     ],
   };
   const mimeByExt = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
@@ -40,6 +41,7 @@
   function meta(input) {
     const { id, name, base = 'light' } = input;
     check(typeof id === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(id), '主题 ID 需以小写字母开头，限 32 位小写字母、数字、- 或 _。');
+    check(!reservedThemeIds.includes(id), '主题 ID 不能使用 light、dark 或 default。');
     text(name, 1, 32, '主题名称');
     check(base === 'light' || base === 'dark', '原生主题只能为 light 或 dark。');
     return { id, name: name.trim(), base };
@@ -68,9 +70,24 @@
     check(Number.isInteger(input.size) && input.size > 0 && input.size <= maxAssetBytes, '单个素材须大于 0 且不超过 1 MiB。');
     return { path: input.path, sha256: input.sha256, size: input.size, mime };
   }
-  // Returns a safe CSS string whose asset references point at immutable local routes.
-  function processCss(source, assets, themeId) {
+  function normalizeCss(source) {
     check(typeof source === 'string', 'CSS 需要文本。');
+    return source.replace(/^﻿/, '').replace(/^\s*@charset\s+"utf-8"\s*;/i, '').trim();
+  }
+  function safeSvgDataUri(value) {
+    if (!value.startsWith('data:image/svg+xml,') || value.length > 96 * 1024) return false;
+    const payload = value.slice('data:image/svg+xml,'.length);
+    let decoded;
+    try { decoded = decodeURIComponent(payload); } catch { return false; }
+    if (!/^<\s*svg(?:\s|>)/i.test(decoded.trim())) return false;
+    for (const sample of [payload.toLowerCase(), decoded.toLowerCase()]) {
+      if (/<\s*script\b|<\s*!|<\s*(?:foreignobject|iframe|object|embed|image|use|animate)\b|javascript\s*:|@import|url\s*\(|href\s*=|on[a-z]+\s*=/.test(sample)) return false;
+    }
+    return true;
+  }
+  // Returns a safe CSS string whose asset references point at immutable local routes.
+  function processCss(input, assets, themeId) {
+    const source = normalizeCss(input);
     check(utf8Length(source) <= maxCssBytes, 'style.css 不能超过 256 KiB。');
     check(!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(source), 'CSS 不能包含控制字符。');
     check(!source.includes('\\'), 'CSS 不允许反斜杠转义。');
@@ -146,17 +163,21 @@
       }
       j++;
       while (/\s/.test(css[j] || '')) j++;
-      check(css[j] === '"', 'CSS 中 url() 只允许 url("assets/文件名")，不支持外部、data: 或内联资源。');
+      check(css[j] === '"', 'CSS 中 url() 只允许 url("assets/文件名") 或内联 data:image/svg+xml。');
       const end = css.indexOf('"', j + 1);
       check(end !== -1, 'CSS 中 url() 未闭合。');
       const path = css.slice(j + 1, end);
-      const item = byPath.get(path);
-      check(item, `CSS 引用了主题包中不存在的素材：${path}`);
       let k = end + 1;
       while (/\s/.test(css[k] || '')) k++;
-      check(css[k] === ')', 'CSS 中 url() 只允许 url("assets/文件名")。');
-      const filename = path.slice('assets/'.length);
-      output += `url("/theme-studio/asset/${encodeURIComponent(themeId)}/${encodeURIComponent(filename)}?v=${item.sha256.slice(0, 12)}")`;
+      check(css[k] === ')', 'CSS 中 url() 只允许 url("assets/文件名") 或内联 data:image/svg+xml。');
+      if (safeSvgDataUri(path)) {
+        output += `url("${path}")`;
+      } else {
+        const item = byPath.get(path);
+        check(item, `CSS 引用了主题包中不存在的素材：${path}`);
+        const filename = path.slice('assets/'.length);
+        output += `url("/theme-studio/asset/${encodeURIComponent(themeId)}/${encodeURIComponent(filename)}?v=${item.sha256.slice(0, 12)}")`;
+      }
       i = k + 1;
     }
     const wrapped = `@media screen and (forced-colors: none) {\n${output}\n}`;
@@ -177,8 +198,9 @@
       check(new Set(assets.map(item => item.path)).size === assets.length, '素材路径重复。');
       check(assets.reduce((sum, item) => sum + item.size, 0) <= maxTotalAssetBytes, '主题包素材解压后总大小不能超过 4 MiB。');
       check(typeof input.css === 'string', 'CSS 需要文本。');
-      processCss(input.css, assets, result.id);
-      result.css = input.css.trim();
+      const css = normalizeCss(input.css);
+      processCss(css, assets, result.id);
+      result.css = css;
       result.assets = assets;
       return result;
     }
@@ -199,22 +221,38 @@
   function validTime(s) {
     return typeof s === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s);
   }
+  function toConfigId(id) {
+    if (id === 'light' || id === 'native:light') return 'native:light';
+    if (id === 'dark' || id === 'native:dark') return 'native:dark';
+    return id;
+  }
+  function toChoiceId(id) {
+    if (id === 'native:light' || id === 'light') return 'light';
+    if (id === 'native:dark' || id === 'dark') return 'dark';
+    return id;
+  }
+  function normalizeThemeChoice(value) {
+    if (value === 'light' || value === 'native:light') return 'light';
+    if (value === 'dark' || value === 'native:dark') return 'dark';
+    return typeof value === 'string' ? value : null;
+  }
   function config(input) {
     fields(input, ['enabled', 'defaultTheme', 'themes', 'schedule']);
-    const { enabled, defaultTheme = defaults.defaultTheme, themes, schedule } = input;
-    check(typeof enabled === 'boolean', '自动排期开关无效。');
+    const { enabled, themes, schedule } = input;
+    const defaultTheme = toConfigId(input.defaultTheme === undefined ? defaults.defaultTheme : input.defaultTheme);
+    check(typeof enabled === 'boolean', '限定主题开关无效。');
     check(Array.isArray(themes) && themes.length >= 1 && themes.length <= maxThemes, `请保留 1–${maxThemes} 个主题。`);
     const clean = themes.map(theme);
     const ids = new Set(clean.map(t => t.id));
     check(ids.size === clean.length, '主题 ID 重复。');
     check(clean.reduce((sum, t) => sum + (t.kind === 'css' ? utf8Length(t.css) : 0), 0) <= maxTotalCssBytes, '全部 CSS 主题合计不能超过 1 MiB。');
     for (const t of nativeThemes) ids.add(t.id);
-    check(ids.has(defaultTheme), '全站默认主题不存在。');
-    check(Array.isArray(schedule) && schedule.length <= maxRules, `最多 ${maxRules} 条排期。`);
+    check(ids.has(defaultTheme), '默认主题不存在。');
+    check(Array.isArray(schedule) && schedule.length <= maxRules, `最多 ${maxRules} 条限定规则。`);
     const rules = schedule.map((item, i) => {
       fields(item, ['enabled', 'theme', 'start', 'end', 'startTime', 'endTime', 'priority']);
       const { enabled: on = true, theme: name, start, end, startTime = '00:00', endTime = '23:59', priority } = item;
-      const label = `排期 ${i + 1}：`;
+      const label = `限定规则 ${i + 1}：`;
       check(typeof on === 'boolean' && ids.has(name), label + '开关或所选主题无效。');
       check(validDate(start) && validDate(end) && start.length === end.length, label + '请填写有效且格式一致的日期。');
       check(validTime(startTime) && validTime(endTime), label + '请填写有效的时、分。');
@@ -222,6 +260,8 @@
       check(Number.isInteger(priority) && Math.abs(priority) <= 9999, label + '优先级应为 -9999 至 9999 的整数。');
       return { enabled: on, theme: name, start, end, startTime, endTime, priority };
     });
+    const limited = new Set(rules.map(r => r.theme).filter(id => !nativeThemes.some(t => t.id === id)));
+    check(!limited.has(defaultTheme), '默认主题不能同时是限定主题；请为限定规则选择其他主题。');
     return { enabled, defaultTheme, themes: clean, schedule: rules };
   }
   function assetHashes(data) {
@@ -235,25 +275,132 @@
   function beijing(ms) {
     return new Date(ms + offset).toISOString().slice(0, 16);
   }
+  function ruleMatches(rule, minute) {
+    const key = rule.start.length === 5 ? minute.slice(5) : minute;
+    const start = `${rule.start}T${rule.startTime}`, end = `${rule.end}T${rule.endTime}`;
+    return start <= end ? start <= key && key <= end : key >= start || key <= end;
+  }
   // Compare wall-clock minutes. Both endpoints are inclusive, including 23:59.
   function select(data, minute) {
     if (!data.enabled) return null;
     let winner = null;
     for (const r of data.schedule) {
       if (!r.enabled || (winner && r.priority <= winner.priority)) continue;
-      const key = r.start.length === 5 ? minute.slice(5) : minute;
-      const start = `${r.start}T${r.startTime}`, end = `${r.end}T${r.endTime}`;
-      const matches = start <= end ? start <= key && key <= end : key >= start || key <= end;
-      if (matches) winner = r;
+      if (ruleMatches(r, minute)) winner = r;
     }
     return winner;
   }
-  function resolveTheme(data, minute) {
-    const rule = select(data, minute);
-    const id = rule?.theme ?? data.defaultTheme;
-    const custom = data.themes.find(t => t.id === id);
-    const selected = custom || nativeThemes.find(t => t.id === id);
-    return { id, rule, base: selected.base, name: selected.name, palette: custom };
+  function ruleKey(rule, minute) {
+    let occurrenceYear;
+    if (rule.start.length === 10) occurrenceYear = rule.start.slice(0, 4);
+    else {
+      const year = Number(minute.slice(0, 4));
+      const md = minute.slice(5, 10);
+      occurrenceYear = rule.start <= rule.end ? year : (md >= rule.start ? year : year - 1);
+    }
+    return [rule.theme, rule.start, rule.end, rule.startTime, rule.endTime, rule.priority, occurrenceYear].join('|');
+  }
+  function activeLimitedSet(data, minute) {
+    const result = new Set();
+    if (!data.enabled) return result;
+    for (const rule of data.schedule) {
+      if (rule.enabled && ruleMatches(rule, minute)) result.add(rule.theme);
+    }
+    return result;
+  }
+  function isLimitedTheme(data, id) {
+    const configId = toConfigId(id);
+    return !nativeThemes.some(t => t.id === configId)
+      && data.themes.some(t => t.id === configId) && data.schedule.some(r => r.theme === configId);
+  }
+  function availableThemes(data, minute) {
+    const active = activeLimitedSet(data, minute);
+    const result = nativeThemes.map(t => ({ id: t.choiceId, name: t.name, base: t.base, kind: 'native', limited: false }));
+    for (const t of data.themes) {
+      const limited = isLimitedTheme(data, t.id);
+      if (limited && !active.has(t.id)) continue;
+      result.push({ id: t.id, name: t.name, base: t.base, kind: t.kind || 'palette', limited });
+    }
+    return result;
+  }
+  function themeByConfigId(data, id) {
+    const configId = toConfigId(id);
+    const native = nativeThemes.find(t => t.id === configId);
+    if (native) return { configId: native.id, id: native.choiceId, name: native.name, base: native.base, custom: null };
+    const custom = data.themes.find(t => t.id === configId);
+    if (custom) return { configId: custom.id, id: custom.id, name: custom.name, base: custom.base, custom };
+    return null;
+  }
+  function preferenceTheme(value, label) {
+    check(typeof value === 'string' && (value === 'light' || value === 'dark' || /^[a-z][a-z0-9_-]{0,31}$/.test(value)), `${label}无效。`);
+    return value;
+  }
+  function userPreference(input) {
+    if (input === null || input === undefined) return {};
+    fields(input, ['theme', 'override']);
+    const result = {};
+    if (input.theme !== undefined) result.theme = preferenceTheme(input.theme, '用户主题');
+    if (input.override !== undefined) {
+      fields(input.override, ['key', 'theme']);
+      check(typeof input.override.key === 'string' && input.override.key.length >= 1 && input.override.key.length <= 200
+        && !/[\x00-\x1f\x7f<>]/.test(input.override.key), '限定主题状态无效。');
+      result.override = { key: input.override.key, theme: preferenceTheme(input.override.theme, '限定主题选择') };
+    }
+    return result;
+  }
+  function resolveUserTheme(data, minute, input) {
+    const preference = userPreference(input);
+    const available = availableThemes(data, minute);
+    const active = select(data, minute);
+    let chosen;
+    let autoLimited = false;
+    if (active) {
+      const key = ruleKey(active, minute);
+      if (preference.override && preference.override.key === key
+        && available.some(t => t.id === preference.override.theme)) {
+        chosen = preference.override.theme;
+      } else {
+        chosen = toChoiceId(active.theme);
+        autoLimited = true;
+      }
+    } else {
+      const preferred = preference.theme;
+      if (preferred && available.some(t => t.id === preferred)) chosen = preferred;
+      else {
+        const fallback = toChoiceId(data.defaultTheme);
+        chosen = available.some(t => t.id === fallback) ? fallback : 'light';
+      }
+    }
+    const picked = themeByConfigId(data, chosen) || themeByConfigId(data, 'light');
+    return {
+      id: picked.id,
+      name: picked.name,
+      base: picked.base,
+      palette: picked.custom || null,
+      rule: active || null,
+      autoLimited,
+      available,
+      preference,
+    };
+  }
+  function resolveTheme(data, minute, preference) {
+    return resolveUserTheme(data, minute, preference);
+  }
+  function selectUserTheme(data, minute, input, requested) {
+    const preference = userPreference(input);
+    const requestedChoice = normalizeThemeChoice(requested);
+    const available = availableThemes(data, minute);
+    check(requestedChoice && available.some(t => t.id === requestedChoice), '该主题当前不可选择或尚未开放。');
+    const active = select(data, minute);
+    const next = {};
+    if (preference.theme !== undefined) next.theme = preference.theme;
+    if (active) {
+      next.override = { key: ruleKey(active, minute), theme: requestedChoice };
+      if (!isLimitedTheme(data, requestedChoice)) next.theme = requestedChoice;
+    } else {
+      next.theme = requestedChoice;
+    }
+    return next;
   }
   function css(input) {
     if (!input) return '';
@@ -287,8 +434,9 @@
   }
   const api = {
     defaults, nativeThemes, mimeByExt, maxThemes, maxRules, maxCssBytes, maxTotalCssBytes, maxAssets,
-    maxAssetBytes, maxTotalAssetBytes, config, theme, manifest, asset, processCss, beijing, select,
-    resolveTheme, css, assetHashes,
+    maxAssetBytes, maxTotalAssetBytes, config, theme, manifest, asset, processCss, normalizeCss,
+    beijing, ruleMatches, ruleKey, select, isLimitedTheme, availableThemes, resolveTheme,
+    resolveUserTheme, selectUserTheme, userPreference, toConfigId, toChoiceId, css, assetHashes,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.HydroThemeStudio = api;

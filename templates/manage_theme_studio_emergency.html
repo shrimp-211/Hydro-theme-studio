@@ -14,7 +14,7 @@
 <body>
   <main>
     <h1>紧急恢复 Hydro 原生主题</h1>
-    <p>此页不受自定义 CSS 影响。提交后立即关闭自动排期，并把全站恢复为原生浅色；主题库和排期定义会保留。</p>
+    <p>此页不受自定义 CSS 影响。提交后立即关闭限定主题，并把全站恢复为原生浅色；主题库和限定规则会保留，用户当前主题选择会重置。</p>
     <form method="post" action="{{ url('manage_theme_studio_emergency') }}">
       <input type="hidden" name="confirm" value="native">
       <button type="submit">立即恢复原生浅色</button>

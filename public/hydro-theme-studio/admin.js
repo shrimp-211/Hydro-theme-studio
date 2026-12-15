@@ -39,7 +39,7 @@
     return api.theme(result.theme);
   }
   async function emergencyRestore() {
-    if (saving || !confirm('立即恢复 Hydro 原生浅色并关闭自动排期？主题库和排期定义会保留。')) return;
+    if (saving || !confirm('立即恢复 Hydro 原生浅色并关闭限定主题？主题库和规则会保留，所有用户当前的主题选择会重置。')) return;
     saving = true;
     $('#hts-form').disabled = true;
     $('#hts-save').disabled = true;
@@ -48,7 +48,7 @@
         draft = { ...draft, enabled: false, defaultTheme: 'native:light' };
         dirty = false;
         render();
-        message('模拟恢复成功：原生浅色、自动排期关闭；刷新后重置。');
+        message('模拟恢复成功：原生浅色、限定主题关闭；刷新后重置。');
       } else {
         message('正在恢复原生主题…');
         const res = await fetch(root.dataset.emergency, {
@@ -65,7 +65,7 @@
         dirty = false;
         render();
         window.dispatchEvent(new Event('hydro-theme-studio-saved'));
-        message('已恢复 Hydro 原生浅色，自动排期已关闭；主题库和排期已保留。');
+        message('已恢复 Hydro 原生浅色，限定主题已关闭；主题库和规则已保留。');
       }
     } catch (e) {
       message(`紧急恢复失败：${e.message}。请直接打开独立恢复页：${offline ? '/manage/theme-studio/emergency' : root.dataset.emergency}`, true);
@@ -94,7 +94,8 @@
     for (const t of draft.themes) {
       const kind = t.kind === 'css' ? 'CSS' : '配色';
       const base = t.base === 'dark' ? '深色' : '浅色';
-      select.add(new Option(`${t.name} · ${kind} · ${base} · ${t.id}`, t.id));
+      const limited = draft.schedule.some(r => r.theme === t.id) ? ' · 限定' : '';
+      select.add(new Option(`${t.name} · ${kind} · ${base}${limited} · ${t.id}`, t.id));
     }
     select.value = id;
   }
@@ -161,8 +162,8 @@
     try {
       const config = api.config(draft);
       const { rule, base, palette, name } = api.resolveTheme(config, at);
-      const source = rule ? `排期 ${config.schedule.indexOf(rule) + 1}`
-        : (config.enabled ? '全站默认' : '排期已关闭，固定使用');
+      const source = rule ? '限定主题自动生效（用户可自行换回，结束后恢复原选择）'
+        : (config.enabled ? '用户未选择时的默认主题' : '限定主题已关闭，使用默认主题');
       output.textContent = `${at.replace('T', ' ')} · ${source}「${name}」`;
       output.classList.remove('hts-error');
       $('#hts-simulation').hidden = false;
@@ -183,12 +184,12 @@
   function drawRules() {
     const list = $('#hts-rules');
     list.replaceChildren();
-    if (!draft.schedule.length) list.textContent = '还没有排期，全站将固定使用默认主题。';
+    if (!draft.schedule.length) list.textContent = '还没有限定规则。主题库中的常规主题长期对用户开放。';
     draft.schedule.forEach((rule, i) => {
       const row = document.createElement('div');
       row.className = 'hts-rule';
       row.innerHTML = `
-        <div class="hts-line"><strong>排期 ${i + 1}</strong>
+        <div class="hts-line"><strong>限定规则 ${i + 1}</strong>
           <label><input type="checkbox" data-key="enabled"> 启用</label>
           <label><input type="checkbox" data-key="annual"> 每年重复</label>
           <div class="hts-actions"><button type="button" data-move="-1">上移</button><button type="button" data-move="1">下移</button><button type="button" class="hts-danger" data-delete>删除</button></div>
@@ -246,7 +247,7 @@
         };
       }
       row.querySelector('[data-delete]').onclick = () => {
-        if (!confirm(`删除排期 ${i + 1}？保存后生效。`)) return;
+        if (!confirm(`删除限定规则 ${i + 1}？保存后生效。`)) return;
         draft.schedule.splice(i, 1);
         drawRules();
         changed();
@@ -294,7 +295,7 @@
     selected = t.id;
     render();
     changed();
-    message(`${t.kind === 'css' ? 'CSS 主题包' : '配色主题'}已加入草稿。可设为全站默认主题，或添加排期后发布。`);
+    message(`${t.kind === 'css' ? 'CSS 主题包' : '配色主题'}已加入草稿。常规主题会对用户开放；添加限定规则后仅在指定日期开放并默认生效。`);
   }
   function bindFile(selector, restore) {
     const input = $(selector);
@@ -306,7 +307,7 @@
         if (restore) {
           if (file.size > 2 * 1024 * 1024 || !/\.json$/i.test(file.name)) throw new Error('请选择不超过 2 MiB 的 JSON 备份。');
           const data = api.config(JSON.parse((await file.text()).trim()));
-          if (!confirm('用备份替换当前草稿的全部主题、开关和排期？点击保存后才会发布。')) return;
+          if (!confirm('用备份替换当前草稿的全部主题、开关和限定规则？点击保存后才会发布。')) return;
           draft = data;
           selected = draft.themes[0].id;
           render();
@@ -397,9 +398,9 @@
       catch (e) { message(e.message, true); }
     };
     $('#hts-remove').onclick = () => {
-      if (draft.defaultTheme === selected) return message('请先将全站默认主题切换为其他主题。', true);
-      if (draft.themes.length === 1) return message('请至少保留一个配色。', true);
-      if (draft.schedule.some(r => r.theme === selected)) return message('仍有排期引用此主题，请先更换或删除相关排期（包括停用的排期）。', true);
+      if (draft.defaultTheme === selected) return message('请先将默认主题切换为其他主题。', true);
+      if (draft.themes.length === 1) return message('请至少保留一个主题。', true);
+      if (draft.schedule.some(r => r.theme === selected)) return message('仍有限定规则引用此主题，请先更换或删除相关规则（包括停用的规则）。', true);
       if (!confirm(`删除主题「${chosen().name}」？保存后生效。`)) return;
       draft.themes = draft.themes.filter(t => t.id !== selected);
       selected = draft.themes[0].id;
@@ -415,7 +416,7 @@
     bindFile('#hts-file', false);
     bindFile('#hts-backup-file', true);
     $('#hts-add').onclick = () => {
-      if (draft.schedule.length >= api.maxRules) return message(`最多 ${api.maxRules} 条排期。`, true);
+      if (draft.schedule.length >= api.maxRules) return message(`最多 ${api.maxRules} 条限定规则。`, true);
       const today = now().slice(0, 10);
       draft.schedule.push({ enabled: true, theme: selected, start: today, end: today, startTime: '00:00', endTime: '23:59', priority: 0 });
       drawRules();
@@ -446,10 +447,10 @@
       <fieldset id="hts-form">
         <div class="section hts-section">
           <div class="hts-line"><h1>全站主题管理${offline ? ' · 离线演示' : ''}</h1>
-            <div class="hts-actions hts-right"><label><input id="hts-enabled" type="checkbox"> 启用自动排期</label><button type="button" id="hts-emergency" class="hts-danger">紧急恢复原生主题</button></div></div>
-          <p>${offline ? '演示不会连接 Hydro，也不会保存到服务器。' : '发布后统一应用于所有域、登录用户和访客。个人主题切换始终关闭。控制面板不加载自定义 CSS。'}</p>
-          <label>全站默认主题<select id="hts-default"></select></label>
-          <p>固定使用某个主题：选择后关闭自动排期，再保存。启用排期时，活动结束后自动回到默认主题或其他匹配的排期。</p>
+            <div class="hts-actions hts-right"><label><input id="hts-enabled" type="checkbox"> 启用限定主题</label><button type="button" id="hts-emergency" class="hts-danger">紧急恢复原生主题</button></div></div>
+          <p>${offline ? '演示不会连接 Hydro，也不会保存到服务器。' : '主题库作为用户可选主题列表。用户可在页脚“主题”菜单自行切换，选择保存在插件私有数据中，不写入 Hydro 用户数据库。限定主题只在指定日期出现在列表并自动生效，用户可手动换回，结束后恢复原选择。控制面板不加载自定义 CSS。'}</p>
+          <label>默认主题（用户未选择时）<select id="hts-default"></select></label>
+          <p>用户未手动选择时使用默认主题。常规主题长期对用户开放；限定主题由下方规则控制，不能同时设为默认主题。</p>
         </div>
         <div class="section hts-section">
           <div class="hts-line"><h2>主题库</h2><div class="hts-actions"><button type="button" id="hts-copy">复制新建</button><button type="button" id="hts-upload">上传主题</button><button type="button" id="hts-download">下载主题</button><button type="button" class="hts-danger" id="hts-remove">删除</button></div></div>
@@ -466,20 +467,20 @@
             <p id="hts-css-meta"></p>
             <label>style.css<textarea id="hts-css" class="hts-css" spellcheck="false" aria-label="CSS 源代码"></textarea></label>
             <p id="hts-assets"></p>
-            <p>仅允许 url("assets/文件名") 引用本主题素材，不支持外部资源、@import、脚本或字体文件。</p>
+            <p>仅允许 url("assets/文件名") 或内联 data:image/svg+xml,<svg...>（无脚本）引用素材，不支持外部资源、@import、脚本或字体文件。</p>
           </div>
           <div class="hts-line"><strong>实时预览</strong><label class="hts-right"><input type="checkbox" id="hts-dark"> 使用 Hydro 原生深色底（默认浅色）</label></div>
           <iframe sandbox title="选中主题预览" id="hts-sample"></iframe>
         </div>
         <div class="section hts-section">
-          <div class="hts-line"><h2>自动排期</h2><button type="button" id="hts-add" class="hts-right">＋ 添加排期</button></div>
-          <p>北京时间，含结束分钟。每年重复填 MM-DD，可跨年。优先级越大越优先，同分取靠前项。</p>
+          <div class="hts-line"><h2>限定主题日期</h2><button type="button" id="hts-add" class="hts-right">＋ 添加限定规则</button></div>
+          <p>北京时间，含结束分钟。规则生效期间主题只在这段时间出现在用户可选列表，并默认应用；用户可自行换回，结束后自动恢复用户之前的配置。每年重复填 MM-DD，可跨年。优先级越大越优先，同分取靠前项。</p>
           <div id="hts-rules"></div>
         </div>
         <div class="section hts-section">
-          <h2>按时间预览草稿</h2><p>留空时跟随当前北京时间，不会影响线上访客。</p>
+          <h2>按时间预览草稿</h2><p>留空时跟随当前北京时间，按未手动选择的访客视角预览，不会影响线上用户。</p>
           <div class="hts-line"><input type="datetime-local" id="hts-at" aria-label="模拟北京时间"><button type="button" id="hts-now">回到现在</button></div>
-          <p id="hts-result" aria-live="polite"></p><iframe sandbox title="排期效果预览" id="hts-simulation"></iframe>
+          <p id="hts-result" aria-live="polite"></p><iframe sandbox title="限定主题预览" id="hts-simulation"></iframe>
         </div>
         <div class="section hts-section hts-line"><h2>配置备份</h2><div class="hts-actions"><button type="button" id="hts-backup">导出草稿</button><button type="button" id="hts-restore">导入备份</button></div>
           <input id="hts-backup-file" type="file" accept=".json,application/json" hidden>

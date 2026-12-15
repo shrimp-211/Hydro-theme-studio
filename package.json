@@ -1,8 +1,8 @@
 {
   "name": "hydro-theme-studio",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "private": true,
-  "description": "HydroOJ 非侵入式全站主题管理、CSS 主题包与自动排期",
+  "description": "HydroOJ 非侵入式主题列表管理：用户自选主题、限定日期主题与 CSS 主题包",
   "license": "MPL-2.0",
   "repository": {
     "type": "git",

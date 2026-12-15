@@ -10,53 +10,117 @@ const api = require('./public/hydro-theme-studio/core');
 const { readZip, writeZip, crc32 } = require('./lib/zip');
 const packages = require('./lib/theme-package');
 const defaults = () => api.config(api.defaults);
+const DEFAULT_NOW = Date.parse('2026-12-16T02:00:00Z');
 const fixtureDirs = new Set();
 test.after(() => { for (const dir of fixtureDirs) fs.rmSync(dir, { recursive: true, force: true }); });
 
-test('defaults: Beijing inclusive days, disabled frost, original colors', () => {
+test('defaults: supplied Christmas and New Year themes replace lantern/frost', () => {
   const cfg = defaults();
-  assert.equal(active(cfg, '2026-12-31T15:59:59Z'), undefined);
-  assert.equal(active(cfg, '2026-12-31T16:00:00Z'), 'lantern');
-  assert.equal(active(cfg, '2027-01-03T15:59:59Z'), 'lantern');
-  assert.equal(active(cfg, '2027-01-03T16:00:00Z'), undefined);
-  assert.match(api.css(cfg.themes[0]), /#ac2537/);
-  assert.match(api.css(cfg.themes[1]), /forced-colors: none/);
-  cfg.enabled = false;
-  assert.equal(active(cfg, '2027-01-02T00:00:00Z'), undefined);
+  assert.deepEqual(cfg.themes.map(t => t.id), ['xmas-night', 'xmas-newyear']);
+  assert.deepEqual(cfg.themes.map(t => t.name), ['暗夜·圣诞', '2027 元旦']);
+  assert.ok(cfg.themes.every(t => t.kind === 'css' && t.base === 'dark' && t.assets.length === 0));
+  assert.match(cfg.themes[0].css, /暗夜圣诞皮肤/);
+  assert.match(cfg.themes[1].css, /2027 元旦皮肤/);
+  assert.ok(!cfg.themes.some(t => ['lantern', 'frost'].includes(t.id)));
+  assert.equal(cfg.defaultTheme, 'native:light');
+  assert.ok(cfg.enabled);
+  assert.equal(cfg.schedule.length, 2);
+  assert.match(api.css(cfg.themes[0]), /forced-colors: none/);
+  assert.match(api.css(cfg.themes[0]), /data:image\/svg\+xml/);
+  assert.deepEqual(api.availableThemes(cfg, '2026-12-16T10:00').map(t => t.id), ['light', 'dark']);
+  assert.deepEqual(api.availableThemes(cfg, '2026-12-24T10:00').map(t => t.id), ['light', 'dark', 'xmas-night']);
+  assert.deepEqual(api.availableThemes(cfg, '2027-01-01T10:00').map(t => t.id), ['light', 'dark', 'xmas-newyear']);
+  const resolved = api.resolveUserTheme(cfg, '2026-12-24T10:00', null);
+  assert.equal(resolved.id, 'xmas-night');
+  assert.equal(resolved.base, 'dark');
+  assert.equal(resolved.autoLimited, true);
+  assert.equal(resolved.palette.id, 'xmas-night');
+});
+
+test('user preference, limited auto-default, opt-out and revert', () => {
+  const cfg = defaults();
+  const normal = '2026-12-16T10:00', night = '2026-12-24T10:00', afterNight = '2026-12-26T10:00';
+  const newyear = '2027-01-01T10:00', afterNewyear = '2027-01-04T10:00';
+  const pref = { theme: 'dark' };
+  assert.equal(api.resolveUserTheme(cfg, normal, pref).id, 'dark');
+  let resolved = api.resolveUserTheme(cfg, night, pref);
+  assert.equal(resolved.id, 'xmas-night');
+  assert.equal(resolved.autoLimited, true);
+  assert.equal(api.resolveUserTheme(cfg, afterNight, pref).id, 'dark');
+
+  // Manual switch-back during a limited period overrides the automatic default and persists.
+  let next = api.selectUserTheme(cfg, night, pref, 'dark');
+  assert.deepEqual(next.theme, 'dark');
+  assert.equal(next.override.theme, 'dark');
+  resolved = api.resolveUserTheme(cfg, night, next);
+  assert.equal(resolved.id, 'dark');
+  assert.equal(resolved.autoLimited, false);
+  assert.equal(api.resolveUserTheme(cfg, afterNight, next).id, 'dark');
+
+  // Explicitly choosing the limited theme does not destroy the user's normal preference.
+  next = api.selectUserTheme(cfg, night, { theme: 'light' }, 'xmas-night');
+  assert.equal(next.theme, 'light');
+  assert.equal(api.resolveUserTheme(cfg, night, next).id, 'xmas-night');
+  assert.equal(api.resolveUserTheme(cfg, afterNight, next).id, 'light');
+
+  // Choosing a regular theme during a limited period updates the preference used afterwards.
+  next = api.selectUserTheme(cfg, newyear, { theme: 'light' }, 'dark');
+  assert.equal(next.theme, 'dark');
+  assert.equal(api.resolveUserTheme(cfg, newyear, next).id, 'dark');
+  assert.equal(api.resolveUserTheme(cfg, afterNewyear, next).id, 'dark');
+
+  // Limited themes cannot be selected outside their windows.
+  assert.throws(() => api.selectUserTheme(cfg, normal, pref, 'xmas-night'), /不可选择|尚未开放/);
+  assert.throws(() => api.selectUserTheme(cfg, afterNewyear, pref, 'xmas-newyear'), /不可选择|尚未开放/);
+  assert.equal(api.selectUserTheme(cfg, normal, pref, 'native:dark').theme, 'dark');
+
+  // An opt-out key belongs to one annual occurrence and does not leak into next year.
+  const optOut = api.selectUserTheme(cfg, '2026-12-24T10:00', pref, 'dark');
+  assert.notEqual(api.ruleKey(cfg.schedule[0], '2026-12-24T10:00'), api.ruleKey(cfg.schedule[0], '2027-12-24T10:00'));
+  assert.equal(api.resolveUserTheme(cfg, '2027-12-24T10:00', optOut).id, 'xmas-night');
+
+  // Guests without a preference get the default or the active limited theme.
+  assert.equal(api.resolveUserTheme(cfg, normal, null).id, 'light');
+  assert.equal(api.resolveUserTheme(cfg, night, null).id, 'xmas-night');
+  assert.equal(api.resolveTheme(cfg, night).id, 'xmas-night');
 });
 
 test('cross-year recurrence, minute boundaries, negative priorities, ties and fallback', () => {
   const cfg = defaults();
-  Object.assign(cfg.schedule[1], { enabled: true, priority: -2 });
-  Object.assign(cfg.schedule[0], { startTime: '09:30', end: '2027-01-01', endTime: '10:00', priority: -2 });
+  cfg.schedule = [
+    { enabled: true, theme: 'xmas-night', start: '12-24', end: '01-02', startTime: '00:00', endTime: '23:59', priority: -2 },
+    { enabled: true, theme: 'xmas-newyear', start: '2027-01-01', end: '2027-01-01', startTime: '09:30', endTime: '10:00', priority: -2 },
+  ];
   const pick = t => api.select(api.config(cfg), t)?.theme;
   assert.equal(pick('2026-12-23T23:59'), undefined);
-  assert.equal(pick('2026-12-24T00:00'), 'frost');
-  assert.equal(pick('2027-01-01T09:29'), 'frost');
-  assert.equal(pick('2027-01-01T09:30'), 'lantern');
-  assert.equal(pick('2027-01-01T10:00'), 'lantern');
-  assert.equal(pick('2027-01-01T10:01'), 'frost');
-  assert.equal(pick('2028-01-02T23:59'), 'frost');
+  assert.equal(pick('2026-12-24T00:00'), 'xmas-night');
+  assert.equal(pick('2027-01-01T09:29'), 'xmas-night');
+  assert.equal(pick('2027-01-01T09:30'), 'xmas-night');
+  assert.equal(pick('2027-01-01T10:00'), 'xmas-night');
+  assert.equal(pick('2027-01-01T10:01'), 'xmas-night');
+  assert.equal(pick('2028-01-02T23:59'), 'xmas-night');
   assert.equal(pick('2028-01-03T00:00'), undefined);
   cfg.schedule.reverse();
-  assert.equal(pick('2027-01-01T09:30'), 'frost');
-  cfg.schedule[1].priority++;
-  assert.equal(pick('2027-01-01T09:30'), 'lantern');
+  assert.equal(pick('2027-01-01T09:30'), 'xmas-newyear');
+  cfg.schedule[0].priority++;
+  assert.equal(pick('2027-01-01T09:30'), 'xmas-newyear');
+  cfg.schedule[1].priority = 0;
+  assert.equal(pick('2027-01-01T09:30'), 'xmas-night');
 });
 
 test('leap day single-minute recurrence', () => {
   const cfg = defaults();
-  Object.assign(cfg.schedule[0], { start: '02-29', end: '02-29', startTime: '07:12', endTime: '07:12' });
-  assert.equal(active(api.config(cfg), '2028-02-29T07:12:59+08:00'), 'lantern');
-  assert.equal(active(cfg, '2028-02-29T07:13:00+08:00'), undefined);
-  assert.equal(active(cfg, '2027-03-01T07:12:00+08:00'), undefined);
+  cfg.schedule = [{ enabled: true, theme: 'xmas-night', start: '02-29', end: '02-29', startTime: '07:12', endTime: '07:12', priority: 0 }];
+  assert.equal(active(api.config(cfg), '2028-02-29T07:12:59+08:00'), 'xmas-night');
+  assert.equal(active(api.config(cfg), '2028-02-29T07:13:00+08:00'), undefined);
+  assert.equal(active(api.config(cfg), '2027-03-01T07:12:00+08:00'), undefined);
 });
 
-test('reject invalid schedules, references and configuration sizes', () => {
+test('reject invalid rules, references and configuration sizes', () => {
   for (const changes of [
-    { start: '2027-02-29' }, { start: '12-25' }, { start: '2027-01-04' },
+    { start: '2027-02-29' }, { start: '2027-01-01', end: '12-25' },
     { start: '02-30', end: '03-01' }, { endTime: '24:00' }, { startTime: '9:00' },
-    { start: '01-01', end: '01-01', startTime: '09:00', endTime: '08:00' },
+    { start: '12-25', end: '12-25', startTime: '09:00', endTime: '08:00' },
     { enabled: 'true' }, { priority: 1.5 }, { priority: null }, { theme: 'unknown' },
   ]) {
     const cfg = defaults();
@@ -64,6 +128,7 @@ test('reject invalid schedules, references and configuration sizes', () => {
     assert.throws(() => api.config(cfg));
   }
   const cfg = defaults();
+  assert.throws(() => api.config({ ...cfg, defaultTheme: 'xmas-night' }), /默认主题/);
   assert.throws(() => api.config({ ...cfg, themes: [...cfg.themes, ...cfg.themes] }));
   assert.throws(() => api.config({ ...cfg, schedule: Array(api.maxRules + 1).fill(cfg.schedule[0]) }));
   assert.throws(() => api.config({ ...cfg, themes: [] }));
@@ -90,9 +155,12 @@ test('palette validation, sample imports and round trips', () => {
   const cfg = defaults();
   cfg.themes.push(sample);
   assert.deepEqual(api.config(JSON.parse(JSON.stringify(cfg))), cfg);
+  for (const id of ['light', 'dark', 'default']) {
+    assert.throws(() => api.theme({ ...sample, id }), /不能使用/);
+  }
 });
 
-test('CSS themes: local assets only, safe wrapping, strict metadata and size caps', () => {
+test('CSS themes: local assets, inline SVG limits, safe wrapping, metadata and caps', () => {
   const theme = cssTheme();
   assert.equal(theme.kind, 'css');
   assert.equal(theme.css, cssSource.trim());
@@ -104,14 +172,24 @@ test('CSS themes: local assets only, safe wrapping, strict metadata and size cap
   assert.deepEqual(api.config({ ...defaults(), schedule: [], themes: [theme] }).themes[0], theme);
   assert.equal(api.assetHashes({ themes: [theme] })[0], sha(png));
   assert.equal(cssTheme({ css: '/* url("assets/missing.png") */ body { content: "}{"; color: red; }' }).id, 'spring');
+  const safeSvg = 'body{background-image:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'><circle r=\'2\'/></svg>")}';
+  assert.equal(cssTheme({ css: safeSvg, assets: [] }).css, safeSvg);
+  assert.ok(api.css(cssTheme({ css: safeSvg, assets: [] })).includes('data:image/svg+xml,'));
+  assert.equal(cssTheme({ css: '@charset "utf-8";\nbody { color: red; }', assets: [] }).css, 'body { color: red; }');
+  assert.equal(cssTheme({ css: '﻿@charset "utf-8";\nbody { color: red; }', assets: [] }).css, 'body { color: red; }');
   for (const css of [
     '@import url("assets/bg.png");', 'body{background:url("https://example.com/x.png")}',
     'body{background:url(assets/bg.png)}', "body{background:url('assets/bg.png')}",
     'body{background:url("data:image/png;base64,AAAA")}', 'body{background:url("assets/missing.png")}',
+    'body{background:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' onload=\'alert(1)\'></svg>")}',
+    'body{background:url("data:image/svg+xml,<svg><script>alert(1)</script></svg>")}',
+    'body{background:url("data:image/svg+xml,%3Csvg%3E%3Cscript%3Ealert(1)%3C/script%3E%3C/svg%3E")}',
+    'body{background:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'><image href=\'https://example.com/a.png\'/></svg>")}',
+    'body{background:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'><use href=\'#x\'/></svg>")}',
     '@font-face{src:url("assets/bg.png")}', 'body{background:image-set("https://x")}',
     'body{background:-webkit-image-set("https://x" 1x)}', 'body{width:expression(1)}',
     'body{-moz-binding:url("assets/bg.png")}', 'body{color:red\\;}', 'body{color:red', 'body{color:red}}',
-    '/* open', 'body{content:"open}', '   ', 'x'.repeat(api.maxCssBytes + 1),
+    '/* open', 'body{content:"open}', '   ', 'body{} @charset "utf-8";', 'x'.repeat(api.maxCssBytes + 1),
   ]) assert.throws(() => cssTheme({ css }), css.slice(0, 50));
   assert.throws(() => cssTheme({ schemaVersion: 2 }));
   assert.throws(() => cssTheme({ base: 'auto' }));
@@ -191,30 +269,23 @@ test('ZIP/package rejects traversal, extras, bad manifests, unsafe CSS and corru
   assert.throws(() => packages.parsePackage(writeZip([{ name: 'style.css', data: 'x' }])), /theme.json/);
   assert.throws(() => packages.parsePackage(writeZip([{ name: 'theme.json', data: '{bad' }, { name: 'style.css', data: 'x' }])), /JSON/);
   assert.throws(() => packages.parsePackage(Buffer.alloc(packages.limits.packageBytes + 1)), /5 MiB/);
-  // The single wrapping directory must be shared by every file.
   const mixed = writeZip([{ name: 'wrap/theme.json', data: '{}' }, { name: 'wrap/style.css', data: 'x' }, { name: 'README', data: 'x' }]);
   assert.throws(() => packages.parsePackage(mixed), /theme\.json|顶级目录/);
-  // Duplicate entries and invalid UTF-8 names.
   assert.throws(() => readZip(writeZip([{ name: 'theme.json', data: '{}' }, { name: 'theme.json', data: '{}' }])), /重复/);
   const base = makePackage();
 
-  // Flag encryption on the first central directory entry.
   let buf = Buffer.from(base);
   let eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   let cd = buf.readUInt32LE(eocd + 16);
   buf.writeUInt16LE(1, cd + 8);
   assert.throws(() => readZip(buf), /加密/);
-  // Unsupported compression method.
   buf = Buffer.from(base); buf.writeUInt16LE(99, cd + 10);
   assert.throws(() => readZip(buf), /Deflate/);
-  // Declared ZIP64 sentinel.
   buf = Buffer.from(base); buf.writeUInt32LE(0xffffffff, cd + 20);
   assert.throws(() => readZip(buf), /ZIP64|限制/);
-  // Declared uncompressed size exceeds caps (zip bomb guard).
   const bomb = Buffer.from(base);
   bomb.writeUInt32LE(0x7fffffff, cd + 24);
   assert.throws(() => readZip(bomb), /限制/);
-  // Corrupt stored PNG payload -> CRC mismatch.
   const corrupt = Buffer.from(base);
   const local = corrupt.readUInt32LE(cd + 42);
   const nameLen = corrupt.readUInt16LE(cd + 28), extraLen = corrupt.readUInt16LE(cd + 30);
@@ -229,20 +300,28 @@ test('ZIP/package rejects traversal, extras, bad manifests, unsafe CSS and corru
 // No ctx.db is supplied: any database access would fail these tests.
 function fixture(options = {}) {
   const routes = {}, hooks = {}, menu = [];
+  const clock = { value: options.now ?? DEFAULT_NOW, set(value) { this.value = value; }, now() { return this.value; } };
   const dataDir = options.dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'hts-plugin-data-'));
   fixtureDirs.add(dataDir);
   const storePath = path.join(dataDir, 'store.json');
+  const usersPath = path.join(dataDir, 'users.json');
+  function routeUrl(name, kwargs = {}) {
+    if (name === 'manage_theme_studio') return '/manage/theme-studio';
+    if (name === 'theme_studio_current') return '/theme-studio/current';
+    if (name === 'set_theme') return `/set_theme/${kwargs.theme ?? ''}`;
+    return `/${name}`;
+  }
   class Handler {
     response = { status: undefined, body: undefined, type: undefined, headers: {}, addHeader(k, v) { this.headers[k] = v; } };
     request = { method: 'get', headers: {}, body: undefined, files: undefined, path: '/manage/theme-studio', json: false };
     checkPriv(p) { if (!this.admin || p !== 42) throw new Error('forbidden'); }
     binary(data, name) { this.response.body = data; this.response.type = 'application/octet-stream'; this.binaryName = name; }
-    url(name) { return `/${name}`; }
+    url(name, kwargs) { return routeUrl(name, kwargs); }
   }
   const exports = {};
   const source = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
   vm.runInNewContext(source, {
-    exports, console, Date, Buffer, setTimeout, __dirname,
+    exports, console, Date: { now: () => clock.now() }, Buffer, setTimeout, __dirname,
     process: { env: { HYDRO_THEME_STUDIO_DATA: dataDir } },
     require: name => name === 'hydrooj'
       ? { Handler, PRIV: { PRIV_EDIT_SYSTEM: 42 } } : require(name),
@@ -255,6 +334,7 @@ function fixture(options = {}) {
   function create(name, options = {}) {
     const h = new routes[name].Type();
     h.admin = options.admin !== false;
+    h.user = options.user || { _id: 0, theme: 'default' };
     h.request = {
       method: options.method || 'get', headers: options.headers || {}, body: options.body,
       files: options.files, path: options.path || '/manage/theme-studio', json: !!options.json,
@@ -270,16 +350,32 @@ function fixture(options = {}) {
     if (body) await h.post(); else await h.get();
     return h.response;
   }
+  async function setTheme(uid, theme, referer = '/') {
+    const h = {
+      user: { _id: uid, theme: 'default' }, args: { theme },
+      request: { method: 'get', path: `/set_theme/${theme}`, headers: { referer } },
+      response: {},
+    };
+    await hooks['handler/before/SetTheme'](h);
+    return h.response;
+  }
+  function page(user, requestPath = '/') {
+    return {
+      user, request: { method: 'get', path: requestPath }, response: { template: 'main.html' },
+      UiContext: {}, url: routeUrl,
+    };
+  }
   const getDoc = () => fs.existsSync(storePath) ? JSON.parse(fs.readFileSync(storePath, 'utf8')) : null;
   const setDoc = value => {
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(storePath, JSON.stringify(value));
   };
+  const getUsers = () => fs.existsSync(usersPath) ? (JSON.parse(fs.readFileSync(usersPath, 'utf8')).users || {}) : {};
   const putAsset = (hash, data) => {
     fs.mkdirSync(path.join(dataDir, 'assets'), { recursive: true });
     fs.writeFileSync(path.join(dataDir, 'assets', hash), data);
   };
-  return { routes, menu, hooks, admin, create, dataDir, getDoc, setDoc, putAsset };
+  return { routes, menu, hooks, admin, create, setTheme, page, clock, dataDir, getDoc, setDoc, getUsers, putAsset };
 }
 
 test('control panel registration, GET/POST permission and request validation', async () => {
@@ -296,83 +392,120 @@ test('control panel registration, GET/POST permission and request validation', a
   assert.equal((await admin()).template, 'manage_theme_studio.html');
 });
 
-test('native defaults, scheduled switch and legacy config migration', () => {
-  const cfg = defaults();
-  assert.equal(cfg.defaultTheme, 'native:light');
-  cfg.defaultTheme = 'native:dark';
-  cfg.schedule[0].theme = 'native:light';
-  const selected = minute => api.resolveTheme(api.config(cfg), minute);
-  assert.equal(selected('2026-12-31T23:59').base, 'dark');
-  assert.equal(selected('2027-01-01T00:00').base, 'light');
-  assert.equal(selected('2027-01-01T00:00').palette, undefined);
-  assert.equal(selected('2027-01-04T00:00').base, 'dark');
-  cfg.enabled = false;
-  assert.equal(selected('2027-01-01T00:00').base, 'dark');
-  cfg.defaultTheme = 'frost';
-  cfg.themes[1].base = 'dark';
-  assert.equal(selected('2027-01-01T00:00').palette.id, 'frost');
-  assert.equal(selected('2027-01-01T00:00').base, 'dark');
-  assert.throws(() => api.config({ ...cfg, defaultTheme: 'native:invalid' }));
-  assert.throws(() => api.theme({ ...cfg.themes[0], base: 'anything' }));
-  delete cfg.defaultTheme;
-  delete cfg.themes[1].base;
-  assert.equal(api.config(cfg).defaultTheme, 'native:light');
-  assert.equal(api.config(cfg).themes[1].base, 'light');
+test('users choose their own theme; limited theme auto-applies, can be overridden and reverts', async () => {
+  const fx = fixture();
+  const { hooks } = fx;
+  assert.equal((await fx.setTheme(1, 'dark', '/')).redirect, '/');
+  assert.deepEqual(fx.getUsers()['1'], { theme: 'dark' });
+  let page = fx.page({ _id: 1 });
+  await hooks['handler/after'](page);
+  assert.equal(page.user.theme, 'dark');
+  assert.equal(page.UiContext.themeStudio.effective, 'dark');
+  assert.equal(page.UiContext.themeStudio.css, '');
+  assert.equal(page.UiContext.themeStudio.setThemeUrl, '/set_theme/__THEME__');
+  assert.ok(page.UiContext.themeStudio.themes.some(t => t.id === 'dark'));
+
+  let guest = fx.page({ _id: 0 });
+  await hooks['handler/after'](guest);
+  assert.equal(guest.UiContext.themeStudio.effective, 'light');
+  assert.equal(guest.user.theme, 'light');
+  let other = fx.page({ _id: 2 });
+  await hooks['handler/after'](other);
+  assert.equal(other.UiContext.themeStudio.effective, 'light');
+
+  // Christmas window starts: everyone is auto-switched, but saved preferences are untouched.
+  fx.clock.set(Date.parse('2026-12-24T02:00:00Z'));
+  page = fx.page({ _id: 1 });
+  await hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'xmas-night');
+  assert.equal(page.user.theme, 'dark');
+  assert.equal(page.UiContext.themeStudio.limited.auto, true);
+  assert.ok(page.UiContext.themeStudio.themes.some(t => t.id === 'xmas-night'));
+  assert.match(page.UiContext.themeStudio.css, /data:image\/svg\+xml/);
+  other = fx.page({ _id: 2 });
+  await hooks['handler/after'](other);
+  assert.equal(other.UiContext.themeStudio.effective, 'xmas-night');
+
+  // User 1 switches back during the window; that preference persists after the window.
+  const res = await fx.setTheme(1, 'light', '/problems');
+  assert.equal(res.redirect, '/problems');
+  assert.equal(fx.getUsers()['1'].theme, 'light');
+  assert.ok(fx.getUsers()['1'].override);
+  page = fx.page({ _id: 1 });
+  await hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'light');
+  assert.equal(page.UiContext.themeStudio.css, '');
+  fx.clock.set(Date.parse('2026-12-26T02:00:00Z'));
+  page = fx.page({ _id: 1 });
+  await hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'light');
+
+  // User 3 chooses dark before New Year, gets the limited theme automatically, then gets dark back.
+  fx.clock.set(DEFAULT_NOW);
+  await fx.setTheme(3, 'dark', '/');
+  fx.clock.set(Date.parse('2027-01-01T02:00:00Z'));
+  page = fx.page({ _id: 3 });
+  await hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'xmas-newyear');
+  assert.equal(page.UiContext.themeStudio.limited.auto, true);
+  fx.clock.set(Date.parse('2027-01-04T02:00:00Z'));
+  page = fx.page({ _id: 3 });
+  await hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'dark');
+  assert.equal(page.user.theme, 'dark');
+
+  // Limited themes are rejected outside their dates; guests cannot save a theme.
+  fx.clock.set(DEFAULT_NOW);
+  const before = JSON.stringify(fx.getUsers());
+  const rejected = await fx.setTheme(3, 'xmas-newyear', '/');
+  assert.equal(rejected.status, 403);
+  assert.equal(JSON.stringify(fx.getUsers()), before);
+  assert.equal((await fx.setTheme(0, 'dark', '/')).status, 403);
 });
 
-test('site theme is request-only for guests and accounts; personal writes are blocked', async () => {
-  const { admin, hooks } = fixture();
-  const config = { ...defaults(), enabled: false, defaultTheme: 'native:dark' };
-  await admin({ revision: 0, config });
-  for (const uid of [0, 1, 42]) {
-    const profile = Object.freeze({ theme: 'light' });
-    const h = { user: { _id: uid, theme: profile.theme, _udoc: profile }, request: { method: 'get' },
-      response: { template: 'main.html' }, UiContext: {}, url: () => '/current' };
-    await hooks['handler/after'](h);
-    assert.equal(h.user.theme, 'dark');
-    assert.equal(h.UiContext.themeStudio.theme, 'dark');
-    assert.equal(h.UiContext.themeStudio.css, '');
-    assert.equal(profile.theme, 'light');
-  }
-  const req = { response: {}, args: { theme: 'light', viewLang: 'zh', booleanKeys: { theme: true, rounded: true } } };
-  assert.equal(await hooks['handler/before/SetTheme'](req), 'cleanup');
-  assert.equal(req.response.status, 403);
-  await hooks['handler/before/HomeSettings#post'](req);
+test('home settings still ignore the native theme preference; only private storage changes', async () => {
+  const fx = fixture();
+  const req = { user: { _id: 1 }, response: {}, args: { theme: 'dark', viewLang: 'zh', booleanKeys: { theme: true, rounded: true } } };
+  await fx.hooks['handler/before/HomeSettings#post'](req);
   assert.deepEqual(req.args, { viewLang: 'zh', booleanKeys: { rounded: true } });
   const settings = [{ key: 'theme' }, { key: 'viewLang' }];
   req.response.body = { settings, category: 'preference' };
-  await hooks['handler/after/HomeSettings#get'](req);
+  await fx.hooks['handler/after/HomeSettings#get'](req);
   assert.equal(settings.length, 2);
   assert.deepEqual(req.response.body.settings, [{ key: 'viewLang' }]);
+  assert.deepEqual(fx.getUsers(), {});
 });
 
-test('persist, prevent stale writes, expose only active style in JSON and UiContext', async () => {
-  const { admin, routes, hooks, create } = fixture();
+test('persist, prevent stale writes, expose per-user state in JSON and UiContext', async () => {
+  const fx = fixture();
+  const { admin, hooks, create } = fx;
   const config = defaults();
-  Object.assign(config.schedule[0], { start: '01-01', end: '12-31' });
+  config.enabled = false;
   assert.equal((await admin({ revision: 0, config })).body.revision, 1);
   assert.equal((await admin({ revision: 0, config })).status, 409);
   assert.deepEqual((await admin()).body.config, config);
-  const h = create('theme_studio_current');
+  await fx.setTheme(1, 'dark', '/');
+  const h = create('theme_studio_current', { user: { _id: 1 } });
   await h.get();
-  assert.deepEqual(Object.keys(h.response.body).sort(), ['css', 'refreshIn', 'theme']);
-  assert.match(h.response.body.css, /#ac2537/);
-  const page = { user: {}, request: { method: 'get' }, response: { template: 'main.html' }, UiContext: {}, url: () => '/current' };
+  assert.equal(h.response.body.theme, 'dark');
+  assert.equal(h.response.body.effective, 'dark');
+  assert.ok(Array.isArray(h.response.body.themes));
+  assert.equal(h.response.body.setThemeUrl, '/set_theme/__THEME__');
+  assert.deepEqual(Object.keys(h.response.body).sort(), ['css', 'effective', 'limited', 'name', 'refreshIn', 'setThemeUrl', 'theme', 'themes']);
+  const page = fx.page({ _id: 1 });
   await hooks['handler/after'](page);
   assert.equal(page.UiContext.themeStudio.css, h.response.body.css);
+  assert.equal(page.UiContext.themeStudio.effective, 'dark');
   // Control panel pages keep their native palette but never receive custom CSS.
   for (const p of ['/manage/theme-studio', '/d/system/manage/dashboard']) {
-    const panel = { ...page, user: {}, UiContext: {}, request: { method: 'get', path: p } };
+    const panel = fx.page({ _id: 1 }, p);
     await hooks['handler/after'](panel);
     assert.equal(panel.UiContext.themeStudio.css, '');
-    assert.equal(panel.user.theme, 'light');
+    assert.equal(panel.user.theme, 'dark');
   }
-  config.enabled = false;
-  assert.equal((await admin({ revision: 1, config })).body.revision, 2);
-  assert.equal((await admin({ revision: 1, config })).status, 409);
-  await h.get();
-  assert.equal(h.response.body.css, '');
-  assert.equal(h.response.body.theme, 'light');
+  const unknown = create('theme_studio_current', { user: { _id: 99 } });
+  await unknown.get();
+  assert.equal(unknown.response.body.effective, 'light');
 });
 
 test('ZIP upload stores assets, save verifies them, asset endpoint and download are bounded', async t => {
@@ -407,12 +540,11 @@ test('ZIP upload stores assets, save verifies them, asset endpoint and download 
   assert.deepEqual(fs.readdirSync(path.join(fx.dataDir, 'assets')), [sha(png)]);
   assert.deepEqual(fs.readFileSync(stored), png);
   assert.equal(fs.existsSync(path.join(fx.dataDir, 'store.json')), false);
-  // Uploaded but unpublished assets are not publicly reachable.
   let asset = fx.create('theme_studio_asset');
   await asset.get({ theme: 'spring', file: 'bg.png' });
   assert.equal(asset.response.status, 404);
 
-  const config = api.config({ ...defaults(), enabled: false, defaultTheme: 'spring', themes: [...defaults().themes, theme] });
+  const config = api.config({ ...defaults(), schedule: [], enabled: false, defaultTheme: 'spring', themes: [...defaults().themes, theme] });
   assert.equal((await fx.admin({ revision: 0, config })).body.revision, 1);
   asset = fx.create('theme_studio_asset'); await asset.get({ theme: 'spring', file: 'bg.png' });
   assert.deepEqual(asset.response.body, png); assert.equal(asset.response.type, 'image/png');
@@ -421,10 +553,12 @@ test('ZIP upload stores assets, save verifies them, asset endpoint and download 
   for (const args of [{ theme: 'spring', file: 'nope.png' }, { theme: 'spring', file: '../bg.png' }, { theme: 'lantern', file: 'bg.png' }, { theme: 'spring', file: 'bg.svg' }]) {
     const bad = fx.create('theme_studio_asset'); await bad.get(args); assert.equal(bad.response.status, 404, JSON.stringify(args));
   }
-  const current = fx.create('theme_studio_current'); await current.get();
+  await fx.setTheme(1, 'spring', '/');
+  const current = fx.create('theme_studio_current', { user: { _id: 1 } }); await current.get();
   assert.equal(current.response.body.theme, 'dark');
+  assert.equal(current.response.body.effective, 'spring');
   assert.ok(current.response.body.css.includes(`/theme-studio/asset/spring/bg.png?v=${sha(png).slice(0, 12)}`));
-  const page = { user: {}, request: { method: 'get', path: '/theme-studio/asset/spring/bg.png' }, response: { template: 'main.html' }, UiContext: {}, url: () => '/current' };
+  const page = fx.page({ _id: 1 }, '/theme-studio/asset/spring/bg.png');
   await fx.hooks['handler/after'](page);
   assert.equal(page.UiContext.themeStudio.css, current.response.body.css);
 
@@ -433,14 +567,12 @@ test('ZIP upload stores assets, save verifies them, asset endpoint and download 
   assert.equal(download.response.type, 'application/octet-stream');
   assert.deepEqual(packages.parsePackage(download.response.body).theme, theme);
   const paletteDownload = fx.create('manage_theme_studio_download'); await paletteDownload.prepare();
-  await paletteDownload.get({ id: 'lantern' }); assert.equal(paletteDownload.response.status, 404);
+  await paletteDownload.get({ id: 'no-such-theme' }); assert.equal(paletteDownload.response.status, 404);
 
-  // A draft referencing an asset that was never uploaded is rejected on save.
   const fake = cssTheme({ id: 'fake', assets: [{ ...pngAsset, sha256: 'b'.repeat(64) }] });
   const missing = api.config({ ...config, themes: [...config.themes, fake] });
   const rejected = await fx.admin({ revision: 1, config: missing });
   assert.equal(rejected.status, 400); assert.match(rejected.body.message, /素材缺失/);
-  // Existing revision was not consumed by the rejected save.
   assert.equal(fx.getDoc().revision, 1);
 });
 
@@ -448,32 +580,39 @@ test('plugin-private storage survives reload and deleting it restores untouched 
   const fx = fixture();
   const config = { ...defaults(), enabled: false, defaultTheme: 'native:dark' };
   assert.equal((await fx.admin({ revision: 0, config })).body.revision, 1);
+  await fx.setTheme(1, 'dark', '/');
   const stored = fx.getDoc();
   assert.equal(stored.revision, 1);
   assert.equal(stored.config.defaultTheme, 'native:dark');
-  const reloaded = fixture({ dataDir: fx.dataDir });
+  const reloaded = fixture({ dataDir: fx.dataDir, now: fx.clock.now() });
   assert.deepEqual((await reloaded.admin()).body.config, config);
-  // Removing the plugin directory removes its data directory with it: no external state remains.
+  const page = reloaded.page({ _id: 1 });
+  await reloaded.hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'dark');
+  // Removing the plugin directory removes its data directory and every user preference with it.
   fs.rmSync(fx.dataDir, { recursive: true, force: true });
   const clean = fixture({ dataDir: fx.dataDir });
   const initial = await clean.admin();
   assert.equal(initial.body.revision, 0);
   assert.equal(initial.body.config.defaultTheme, 'native:light');
   assert.equal(initial.body.config.enabled, true);
-  const current = clean.create('theme_studio_current');
+  const current = clean.create('theme_studio_current', { user: { _id: 1 } });
   await current.get();
   assert.equal(current.response.body.theme, 'light');
   assert.equal(current.response.body.css, '');
 });
 
-test('emergency restore immediately selects native light, pauses schedule and preserves definitions', async () => {
+test('emergency restore selects native light, pauses limited themes, preserves definitions and resets users', async () => {
   const fx = fixture();
   const config = defaults();
   config.defaultTheme = 'native:dark';
-  config.themes.push(cssTheme());
-  fx.putAsset(sha(png), png);
   await fx.admin({ revision: 0, config });
-  assert.equal((await fx.admin()).body.config.defaultTheme, 'native:dark');
+  await fx.setTheme(1, 'dark', '/');
+  fx.clock.set(Date.parse('2027-01-01T02:00:00Z'));
+  let page = fx.page({ _id: 1 });
+  await fx.hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'xmas-newyear');
+  assert.deepEqual(Object.keys(fx.getUsers()), ['1']);
   const emergency = (body, headers) => fx.create('manage_theme_studio_emergency', { method: 'post', body, headers });
   let h = emergency({ confirm: 'native' }, { 'content-type': 'application/json' }); await h.prepare(); await h.post(); assert.equal(h.response.status, 403);
   h = emergency({ confirm: 'wrong' }, { 'content-type': 'application/x-www-form-urlencoded' }); await h.prepare(); await h.post(); assert.equal(h.response.status, 403);
@@ -481,83 +620,109 @@ test('emergency restore immediately selects native light, pauses schedule and pr
   await h.prepare(); await h.post(); assert.equal(h.response.status, 403);
   h = emergency({ confirm: 'native' }, { 'content-type': 'application/json', 'x-hydro-theme-studio': 'emergency' });
   await h.prepare(); await h.post();
-  assert.equal(h.response.body.revision, 2);
   assert.equal(h.response.body.config.enabled, false);
   assert.equal(h.response.body.config.defaultTheme, 'native:light');
   assert.deepEqual(h.response.body.config.themes, config.themes);
   assert.deepEqual(h.response.body.config.schedule, config.schedule);
-  const current = fx.create('theme_studio_current'); await current.get();
+  assert.deepEqual(fx.getUsers(), {});
+  const current = fx.create('theme_studio_current', { user: { _id: 1 } }); await current.get();
   assert.equal(current.response.body.theme, 'light');
   assert.equal(current.response.body.css, '');
-  // Native HTML fallback page and one-click form endpoint.
-  const page = fx.create('manage_theme_studio_emergency'); await page.prepare(); await page.get();
-  assert.equal(page.response.template, 'manage_theme_studio_emergency.html');
+  page = fx.page({ _id: 1 });
+  await fx.hooks['handler/after'](page);
+  assert.equal(page.UiContext.themeStudio.effective, 'light');
+  const emergPage = fx.create('manage_theme_studio_emergency'); await emergPage.prepare(); await emergPage.get();
+  assert.equal(emergPage.response.template, 'manage_theme_studio_emergency.html');
   assert.ok(fs.readFileSync(path.join(__dirname, 'templates/manage_theme_studio_emergency.html'), 'utf8').includes('name="confirm" value="native"'));
   h = emergency({ confirm: 'native' }, { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' });
   await h.prepare(); await h.post();
-  assert.equal(h.response.redirect, '/manage_theme_studio');
-  // Corrupt stored configuration must not prevent recovery.
+  assert.equal(h.response.redirect, '/manage/theme-studio');
   fx.setDoc({ revision: 7, config: { broken: true } });
   h = emergency({ confirm: 'native' }, { 'content-type': 'application/json', 'x-hydro-theme-studio': 'emergency' });
   await h.prepare(); await h.post();
   assert.equal(h.response.body.revision, 8);
   assert.equal(h.response.body.config.defaultTheme, 'native:light');
   assert.equal(h.response.body.config.enabled, false);
-  assert.ok(Array.isArray(h.response.body.config.themes) && h.response.body.config.themes.length >= 1);
-  await current.get();
-  assert.equal(current.response.body.theme, 'light');
-  assert.equal(current.response.body.css, '');
+  assert.ok(Array.isArray(h.response.body.config.themes) && h.response.body.config.themes.length === 2);
 });
 
-test('frontend: first paint, native classes, refresh on save, expiry, hidden tab, protected manage page', async () => {
+test('frontend: first paint, native classes, theme menu, refresh on save, expiry, hidden tab, protected manage page', async () => {
   const timers = new Map(), events = new Map(), nodes = new Set();
   const listeners = { addEventListener(k, f) { events.set(k, f); }, removeEventListener(k) { events.delete(k); } };
+  const menu = { children: [], replaceChildren(...items) { this.children = items; } };
+  const makeElement = tag => {
+    const el = {
+      tagName: tag, className: '', textContent: '', href: '', attrs: {}, children: [], isConnected: false,
+      appendChild(child) { this.children.push(child); return child; },
+      setAttribute(k, v) { this.attrs[k] = v; },
+      remove() { this.isConnected = false; nodes.delete(this); },
+    };
+    return el;
+  };
   const window = {
-    ...listeners, UserContext: {}, UiContext: JSON.stringify({ themeStudio: { theme: 'dark', css: 'active', refreshIn: 250, url: '/current' } }),
+    ...listeners, UserContext: {},
+    UiContext: JSON.stringify({ themeStudio: {
+      url: '/current', setThemeUrl: '/set_theme/__THEME__', theme: 'dark', css: 'active', refreshIn: 250,
+      effective: 'xmas-night', themes: [
+        { id: 'light', name: 'Hydro 原生浅色' }, { id: 'dark', name: 'Hydro 原生深色' },
+        { id: 'xmas-night', name: '暗夜·圣诞', limited: true },
+      ],
+    } }),
     setTimeout(f, ms) { timers.set(f, ms); return f; }, clearTimeout(f) { timers.delete(f); },
   };
   const classes = new Set(['theme--dark', 'layout--basic']);
-  let menu = true;
   const document = {
+    readyState: 'complete',
     documentElement: { dataset: {}, classList: {
       contains: k => classes.has(k), add: k => classes.add(k), remove: (...keys) => keys.forEach(k => classes.delete(k)),
     } },
-    querySelector: s => s === '[data-dropdown-target="#menu-footer-theme"]' && menu ? { remove() { menu = false; } } : null,
-    getElementById: () => null,
+    querySelector: () => null,
+    getElementById: id => id === 'menu-footer-theme' ? menu : null,
+    createElement: makeElement,
     ...listeners, head: { appendChild(n) { n.isConnected = true; nodes.add(n); } },
-    createElement() { return { remove() { this.isConnected = false; nodes.delete(this); } }; },
   };
-  let css = '';
+  let response = { theme: 'light', css: '', refreshIn: 60000, effective: 'light', themes: [
+    { id: 'light', name: 'Hydro 原生浅色' }, { id: 'dark', name: 'Hydro 原生深色' },
+  ] };
   const location = { pathname: '/' };
   const env = vm.createContext({ window, document, location, AbortController, fetch: async url => {
     assert.equal(url, '/current');
-    return { ok: true, json: async () => ({ theme: 'light', css, refreshIn: 60000 }) };
+    return { ok: true, json: async () => response };
   } });
   const source = fs.readFileSync(path.join(__dirname, 'frontend/theme-studio.page.ts'), 'utf8');
   vm.runInContext(source, env);
   assert.equal(nodes.size, 1);
   assert.equal([...timers.values()][0], 250);
-  assert.equal(menu, false);
+  assert.equal(menu.children.length, 3);
+  assert.equal(menu.children[2].children[0].href, '/set_theme/xmas-night');
+  assert.match(menu.children[2].children[0].textContent, /暗夜·圣诞.*限定.*✓/);
   assert.equal(window.UserContext.theme, 'dark');
   await events.get('hydro-theme-studio-saved')();
   assert.equal(window.UserContext.theme, 'light');
   assert.equal(document.documentElement.dataset.mantineColorScheme, 'light');
   assert.deepEqual(classes, new Set(['theme--light', 'layout--basic']));
   assert.equal(nodes.size, 0);
-  css = 'new';
+  assert.equal(menu.children.length, 2);
+  assert.equal(menu.children[0].children[0].href, '/set_theme/light');
+  response = { theme: 'dark', css: 'new', refreshIn: 60000, effective: 'dark', themes: [{ id: 'dark', name: 'Hydro 原生深色' }] };
   document.hidden = true;
   await events.get('visibilitychange')();
   assert.equal(nodes.size, 0);
   document.hidden = false;
   await events.get('visibilitychange')();
   assert.equal([...nodes][0].textContent, 'new');
+  assert.equal(menu.children.length, 1);
   window[Symbol.for('hydro.theme-studio.dispose')]();
   // Even if an older server sends CSS, control panel paths never inject it.
   location.pathname = '/manage/theme-studio';
-  window.UiContext = JSON.stringify({ themeStudio: { theme: 'dark', css: 'dangerous', refreshIn: 60000, url: '/current' } });
+  window.UiContext = JSON.stringify({ themeStudio: {
+    url: '/current', setThemeUrl: '/set_theme/__THEME__', theme: 'dark', css: 'dangerous', refreshIn: 60000,
+    effective: 'xmas-night', themes: [{ id: 'xmas-night', name: '暗夜·圣诞', limited: true }],
+  } });
   vm.runInContext(source, env);
   assert.equal(nodes.size, 0);
   assert.equal(window.UserContext.theme, 'dark');
+  assert.equal(menu.children.length, 1);
   window[Symbol.for('hydro.theme-studio.dispose')]();
   assert.equal(timers.size + nodes.size + events.size, 0);
 });

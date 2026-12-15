@@ -8,15 +8,24 @@ const { createStore } = require('./lib/file-store');
 
 const initial = { revision: 0, config: themeCore.config(themeCore.defaults) };
 
-// Return only the effective native theme and its optional decorative CSS.
-function current(config, now) {
-  const active = themeCore.resolveTheme(config, themeCore.beijing(now));
-  const next = themeCore.resolveTheme(config, themeCore.beijing(now + 60000));
-  return {
-    theme: active.base,
-    css: themeCore.css(active.palette),
-    refreshIn: active.id === next.id ? 60000 : 60000 - now % 60000,
+function stateFor(config, preference, now, setThemeUrl) {
+  const minute = themeCore.beijing(now);
+  const resolved = themeCore.resolveUserTheme(config, minute, preference);
+  const next = themeCore.resolveUserTheme(config, themeCore.beijing(now + 60000), preference);
+  const state = {
+    theme: resolved.base,
+    css: themeCore.css(resolved.palette),
+    refreshIn: resolved.id === next.id ? 60000 : 60000 - now % 60000,
+    effective: resolved.id,
+    name: resolved.name,
+    themes: resolved.available,
+    limited: resolved.rule ? { id: themeCore.toChoiceId(resolved.rule.theme), auto: resolved.autoLimited } : null,
   };
+  if (setThemeUrl) state.setThemeUrl = setThemeUrl;
+  return state;
+}
+function setThemeUrl(h) {
+  return h.url('set_theme', { theme: '__THEME__' });
 }
 function isManagePath(pathname) {
   return /(?:^|\/)manage(?:\/|$)/i.test(pathname || '');
@@ -36,6 +45,10 @@ exports.apply = function apply(ctx) {
   const read = fresh => store.read(fresh);
   async function missAssets(config) {
     return store.missingAssets(themeCore.assetHashes(config));
+  }
+  async function preferenceFor(user) {
+    if (!user || !Number.isSafeInteger(user._id) || user._id <= 0) return null;
+    try { return await store.getUserTheme(user._id); } catch { return null; }
   }
 
   class ThemeStudioManageHandler extends Handler {
@@ -182,7 +195,14 @@ exports.apply = function apply(ctx) {
     noCheckPermView = true;
     async get() {
       this.response.addHeader('Cache-Control', 'no-store');
-      this.response.body = current((await read()).config, Date.now());
+      try {
+        const { config } = await read();
+        const preference = await preferenceFor(this.user);
+        this.response.body = stateFor(config, preference, Date.now(), setThemeUrl(this));
+      } catch (err) {
+        console.warn('[Hydro Theme Studio]', err.message);
+        this.response.body = stateFor(initial.config, null, Date.now(), setThemeUrl(this));
+      }
     }
   }
 
@@ -218,10 +238,27 @@ exports.apply = function apply(ctx) {
   ctx.Route('theme_studio_current', '/theme-studio/current', ThemeStudioCurrentHandler);
   ctx.Route('theme_studio_asset', '/theme-studio/asset/:theme/:file', ThemeStudioAssetHandler);
 
-  // The native /set_theme route writes a preference for one account, not the site.
-  ctx.on('handler/before/SetTheme', (h) => {
-    h.response.status = 403;
-    h.response.body = { message: '本站主题由管理员统一设置。' };
+  // Use the native /set_theme/:theme action, but keep the choice in plugin-private data
+  // so removing the plugin leaves every Hydro user record exactly as it was.
+  ctx.on('handler/before/SetTheme', async (h) => {
+    if (!h.user || !Number.isSafeInteger(h.user._id) || h.user._id <= 0) {
+      h.response.status = 403;
+      h.response.body = { message: '请先登录后再切换主题。' };
+      return 'cleanup';
+    }
+    try {
+      const { config } = await read();
+      const preference = await store.getUserTheme(h.user._id);
+      const next = themeCore.selectUserTheme(config, themeCore.beijing(Date.now()), preference, h.args?.theme);
+      await store.setUserTheme(h.user._id, next);
+      h.response.redirect = h.request?.headers?.referer || '/';
+      h.response.body = {};
+    } catch (err) {
+      const unavailable = /不可选择|尚未开放/.test(err.message || '');
+      h.response.status = unavailable ? 403 : 500;
+      h.response.body = { message: unavailable ? err.message : '保存主题选择失败，请稍后重试。' };
+      if (!unavailable) console.warn('[Hydro Theme Studio]', err.message);
+    }
     return 'cleanup';
   });
   ctx.on('handler/before/HomeSettings#post', (h) => {
@@ -237,18 +274,20 @@ exports.apply = function apply(ctx) {
   });
 
   async function applySiteTheme(h) {
-    if (!h.user || h.request.json || h.response.redirect) return;
+    if (!h.user || h.request?.json || h.response.redirect) return;
     let state;
     try {
-      state = current((await read()).config, Date.now());
+      const { config } = await read();
+      const preference = await preferenceFor(h.user);
+      state = stateFor(config, preference, Date.now(), setThemeUrl(h));
     } catch (err) {
       console.warn('[Hydro Theme Studio]', err.message);
       let fallback = initial.config;
       try { fallback = themeCore.config(themeCore.defaults); } catch { /* defaults are static */ }
-      state = current(fallback, Date.now());
+      state = stateFor(fallback, null, Date.now(), setThemeUrl(h));
     }
     // Keep custom CSS away from control panel pages so it cannot hide recovery controls.
-    if (isManagePath(h.request.path)) state.css = '';
+    if (isManagePath(h.request?.path)) state.css = '';
     // Hydro builds a private User per request. layout/html5.html reads this field
     // for theme--light/dark, Mantine and UserContext. Never mutate _udoc or save it.
     h.user.theme = state.theme;
