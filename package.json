@@ -1,0 +1,13 @@
+{
+  "name": "hydro-theme-studio",
+  "version": "4.2.0",
+  "private": true,
+  "description": "HydroOJ 非侵入式全站主题管理、CSS 主题包与自动排期",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shrimp-211/Hydro-theme-studio.git"
+  },
+  "main": "index.js",
+  "scripts": { "test": "node --test test.cjs" }
+}

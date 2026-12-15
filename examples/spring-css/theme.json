@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "spring-css",
+  "name": "春山 · CSS",
+  "base": "light",
+  "version": "1.0.0",
+  "author": "Hydro Theme Studio",
+  "description": "带本地纹理素材的 CSS 示例主题，以 Hydro 原生浅色为底。"
+}

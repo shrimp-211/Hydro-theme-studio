@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hydro · 全站主题管理演示</title>
+  <style>
+    body { background: #f1f4f8; font: 15px/1.6 system-ui,sans-serif; margin: 0; }
+    main { width: min(94%, 820px); margin: 24px auto; }
+  </style>
+  <link rel="stylesheet" href="public/hydro-theme-studio/admin.css">
+</head>
+<body>
+  <main id="hts-admin" data-demo>正在载入离线管理页面，请完整解压插件并启用 JavaScript。</main>
+  <script src="public/hydro-theme-studio/core.js"></script>
+  <script>
+    window.HYDRO_THEME_STUDIO_DEMO_THEME = {
+      kind: 'css', schemaVersion: 1, id: 'spring-demo', name: '春山 · CSS 演示', base: 'light',
+      version: '1.0.0', author: 'Hydro Theme Studio', description: '离线演示 CSS 编辑器（不含图片素材）。',
+      assets: [],
+      css: `/* 离线演示：可直接编辑以下 CSS 并查看预览。 */
+body {
+  background-color: #f0f7f3 !important;
+  background-image: linear-gradient(180deg, #dff1e7cc, transparent 360px) !important;
+}
+body .nav {
+  background: linear-gradient(115deg, #124243, #14785e 58%, #1b8c70) !important;
+  box-shadow: inset 0 -2px #f8df99 !important;
+}
+body .nav .nav__item, body .nav .nav__item > a, body .nav .nav__logo { color: #fff !important; }
+body .nav .nav__item--active { box-shadow: inset 0 -4px #f8df99 !important; }
+body .section { border: 1px solid #b7dacc; border-radius: 12px; box-shadow: 0 5px 18px #17634b1a; }
+body .section__title { border-inline-start: 3px solid #14785e; padding-inline-start: .55em; }
+body .button.primary:not(:disabled):not(.disabled) {
+  background: linear-gradient(120deg, #14785e, #124243) !important;
+  border-color: #14785e !important; border-radius: 8px; color: #fff !important;
+}`,
+    };
+  </script>
+  <script src="public/hydro-theme-studio/admin.js"></script>
+</body>
+</html>

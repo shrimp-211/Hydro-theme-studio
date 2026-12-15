@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hydro · 紧急恢复原生主题</title>
+  <style>
+    body { margin: 0; background: #f1f4f8; color: #223449; font: 16px/1.7 system-ui, sans-serif; }
+    main { width: min(92%, 600px); margin: 48px auto; padding: 28px; background: #fff; border: 1px solid #d7e0ea; border-radius: 10px; }
+    h1 { margin-top: 0; font-size: 24px; } button { cursor: pointer; padding: 11px 22px; border: 0; border-radius: 6px; background: #1768ad; color: white; font: inherit; }
+    button:hover { background: #11558e; } a { color: #165f9b; } p { color: #44566a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>紧急恢复 Hydro 原生主题</h1>
+    <p>此页不受自定义 CSS 影响。提交后立即关闭自动排期，并把全站恢复为原生浅色；主题库和排期定义会保留。</p>
+    <form method="post" action="{{ url('manage_theme_studio_emergency') }}">
+      <input type="hidden" name="confirm" value="native">
+      <button type="submit">立即恢复原生浅色</button>
+    </form>
+    <p><a href="{{ url('manage_theme_studio') }}">返回全站主题管理</a></p>
+  </main>
+</body>
+</html>

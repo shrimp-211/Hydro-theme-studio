@@ -1,0 +1,79 @@
+#hts-admin {
+  --hts-paper: #fff;
+  --hts-edge: #d7e0ea;
+  --hts-ink: #223449;
+  --hts-muted: #53667b;
+  --hts-wash: #f4f7fb;
+  --hts-blue: #165f9b;
+  --hts-red: #b02f39;
+  color: var(--hts-ink);
+  font-size: 14px;
+  line-height: 1.55;
+  color-scheme: light;
+}
+html[data-mantine-color-scheme="dark"] #hts-admin, html.theme--dark #hts-admin {
+  --hts-paper: #202c3c;
+  --hts-edge: #445569;
+  --hts-ink: #f1f6fd;
+  --hts-muted: #b6c6d8;
+  --hts-wash: #172231;
+  --hts-blue: #9cd5ff;
+  --hts-red: #ffa2a7;
+  color-scheme: dark;
+}
+#hts-admin * { box-sizing: border-box; }
+#hts-admin [hidden] { display: none !important; }
+#hts-admin fieldset { margin: 0; min-width: 0; padding: 0; border: 0; }
+#hts-admin .hts-section, #hts-admin .hts-bar {
+  color: var(--hts-ink); background: var(--hts-paper); padding: 20px 24px; margin: 0 0 16px;
+  border: 1px solid var(--hts-edge); border-radius: 8px;
+}
+#hts-admin h1, #hts-admin h2 { color: inherit; margin: 0; font-size: 18px; font-weight: 600; }
+#hts-admin h1 { font-size: 22px; }
+#hts-admin p { color: var(--hts-muted); margin: 8px 0 14px; }
+#hts-admin p:last-child { margin-bottom: 0; }
+#hts-admin .hts-line, #hts-admin .hts-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+#hts-admin .hts-right, #hts-admin .hts-actions { margin-left: auto; }
+#hts-admin .hts-actions { gap: 6px; }
+#hts-admin .hts-fields, #hts-admin .hts-pair, #hts-admin .hts-palette {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px;
+}
+#hts-admin .hts-palette { grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); }
+#hts-admin label { display: block; color: inherit; font: inherit; margin: 0; }
+#hts-admin button, #hts-admin input:not([type=checkbox]):not([type=range]), #hts-admin select, #hts-admin textarea {
+  color: inherit; font: inherit; line-height: 1.3; background-color: var(--hts-paper); border: 1px solid var(--hts-edge);
+  border-radius: 5px; min-height: 36px; padding: 7px 10px; min-width: 0; max-width: 100%; margin: 0;
+}
+#hts-admin button { cursor: pointer; white-space: nowrap; color: var(--hts-blue); }
+#hts-admin button:not(:disabled):hover { background: var(--hts-wash); border-color: currentColor; }
+#hts-admin button:disabled { opacity: .48; cursor: default; }
+#hts-admin :focus-visible { outline: 2px solid var(--hts-blue); outline-offset: 2px; }
+#hts-admin label input:not([type=checkbox]):not([type=range]), #hts-admin label select {
+  display: block; width: 100%; margin-top: 4px; height: 38px;
+}
+#hts-admin input[type=checkbox] { width: 16px; height: 16px; margin: 0 3px 2px 0; vertical-align: middle; accent-color: #1768ad; }
+#hts-admin textarea.hts-css {
+  display: block; width: 100%; min-height: 260px; margin-top: 4px; resize: vertical; tab-size: 2;
+  font: 13px/1.55 ui-monospace, Consolas, monospace; white-space: pre; overflow: auto;
+}
+#hts-admin .hts-actions label { display: inline-flex; align-items: center; gap: 4px; }
+#hts-admin label input[type=color] { cursor: pointer; padding: 2px 4px; }
+#hts-admin label input[type=range] { flex: 1; max-width: 240px; min-width: 60px; margin: 0; }
+#hts-admin label.hts-line { margin: 16px 0 22px; }
+#hts-admin code { display: block; font: 13px/1.5 monospace; color: var(--hts-muted); padding: 2px 0; }
+#hts-admin iframe { display: block; border: 1px solid var(--hts-edge); border-radius: 6px; width: 100%; height: 182px; margin: 10px 0 0; }
+#hts-admin .hts-rule { background: var(--hts-wash); border: 1px solid var(--hts-edge); padding: 16px; border-radius: 6px; }
+#hts-admin .hts-rule + .hts-rule { margin-top: 12px; }
+#hts-admin .hts-bar { position: sticky; bottom: 8px; z-index: 3; padding: 12px 18px; box-shadow: 0 3px 16px #102b4621; }
+#hts-admin #hts-message { flex: 1 1 160px; overflow-wrap: anywhere; }
+#hts-admin #hts-save { color: white; background: #1768ad; padding-inline: 22px; border-color: transparent; }
+#hts-admin #hts-save:not(:disabled):hover { background: #11558e; }
+#hts-admin .hts-error, #hts-admin .hts-danger { color: var(--hts-red); }
+#hts-admin #hts-result:not(.hts-error) { color: var(--hts-blue); font-weight: 600; }
+@media (max-width: 600px) {
+  #hts-admin .hts-section { padding: 14px; }
+  #hts-admin .hts-rule { padding: 10px; }
+  #hts-admin .hts-fields, #hts-admin .hts-pair { grid-template-columns: 1fr; gap: 8px; }
+  #hts-admin .hts-actions { margin-left: 0; }
+  #hts-admin .hts-bar { padding: 10px; bottom: 0; }
+}

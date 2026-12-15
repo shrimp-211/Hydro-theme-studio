@@ -1,0 +1,28 @@
+/* 单个 CSS 文件快捷上传示例：不含图片素材，默认叠加在 Hydro 原生浅色上。 */
+body {
+  background-image: linear-gradient(180deg, #e4f0ffcc, transparent 340px) !important;
+}
+
+body .nav {
+  background: linear-gradient(115deg, #16325c, #2563a8 60%, #1d4ed8) !important;
+  box-shadow: inset 0 -2px #bfdbfe !important;
+}
+
+body .nav .nav__item,
+body .nav .nav__item > a,
+body .nav .nav__logo {
+  color: #fff !important;
+}
+
+body .section {
+  border: 1px solid #c7dbf5;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #2563a81a;
+}
+
+body .button.primary:not(:disabled):not(.disabled) {
+  background: linear-gradient(120deg, #2563a8, #16325c) !important;
+  border-color: #2563a8 !important;
+  border-radius: 8px;
+  color: #fff !important;
+}
