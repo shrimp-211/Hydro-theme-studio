@@ -1,4 +1,4 @@
-# Hydro Theme Studio 5.0.1 · 非侵入式主题列表与限定主题
+# Hydro Theme Studio 5.0.2 · 非侵入式主题列表与限定主题
 
 入口：**控制面板 → 属性 → 全站主题管理**（`/manage/theme-studio`）。仅具有系统编辑权限 `PRIV_EDIT_SYSTEM` 的管理员可读写配置。
 
@@ -10,6 +10,12 @@
 - 用户可在限定期间自行换回其他主题；限定结束时自动恢复用户之前的配置（不会把限定主题永久写入偏好）。
 
 **先体验**：完整解压后打开 `preview.html`。离线演示包含内置的两个 CSS 主题与可编辑示例，可以修改 CSS、调整限定规则、模拟保存和紧急恢复。演示不连接 Hydro，刷新后重置；ZIP 上传、图片加载和主题包下载需要在 Hydro 中运行。
+
+## 5.0.2 页脚主题切换修复
+
+- 标准模式下优先使用 Hydro 原生主题按钮。首次悬停打开菜单时同步可选主题和当前选中项。
+- 若原生按钮缺失、被隐藏或下拉组件未初始化，页脚会提供可点击的主题选择框。原生按钮恢复后选择框自动移除。
+- 更新后重启 Hydro 并强制刷新页面。传统模式不加载插件前端脚本。
 
 ## 5.0.1 控制面板修复
 
@@ -65,11 +71,11 @@
 ### 安装
 
 1. 确认服务器没有同时加载其他同名插件或旧单文件版：原始单文件版先备份并移出 `frontend/`；2.0/3.0/4.0 以及旧名 `hydro-calendar` 插件先备份并移出扫描目录，**不要同时加载两版**。
-2. 上传 `hydro-theme-studio-5.0.1.zip` 至主目录，整目录安装：
+2. 上传 `hydro-theme-studio-5.0.2.zip` 至主目录，整目录安装：
 
 ```sh
 cd "$HOME"
-unzip hydro-theme-studio-5.0.1.zip
+unzip hydro-theme-studio-5.0.2.zip
 # 确认 $HOME/hydro-theme-studio 直接包含 index.js、package.json、lib/、public/、templates/
 hydrooj addon add "$HOME/hydro-theme-studio"
 hydrooj addon list
@@ -98,7 +104,7 @@ cp -a "$HOME/hydro-calendar" "$HOME/hydro-calendar.backup"
 hydrooj addon remove "$HOME/hydro-calendar"
 mv "$HOME/hydro-calendar" "$HOME/hydro-calendar.disabled"
 # 3. 解压新包并迁移私有数据
-cd "$HOME" && unzip hydro-theme-studio-5.0.1.zip
+cd "$HOME" && unzip hydro-theme-studio-5.0.2.zip
 cp -a "$HOME/hydro-calendar.disabled/data" "$HOME/hydro-theme-studio/data"  # 旧目录没有 data/ 时跳过
 # 4. 注册新插件并重启
 hydrooj addon add "$HOME/hydro-theme-studio"

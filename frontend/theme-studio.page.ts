@@ -16,33 +16,113 @@
   let timer = 0, disposed = false, lastSync = 0, latest = null;
   let pending = null;
 
+  const triggerSelector = '[data-dropdown-target="#menu-footer-theme"]';
+  let fallback = null, observer = null;
+  const rendered = new WeakMap();
+
   function renderThemeMenu() {
+    if (!latest || !Array.isArray(latest.themes)) return;
     const list = document.getElementById('menu-footer-theme');
-    if (!list || !latest || !Array.isArray(latest.themes)) return;
-    const items = [];
-    for (const item of latest.themes) {
-      if (!item || typeof item.id !== 'string' || typeof item.name !== 'string') continue;
-      const li = document.createElement('li');
-      li.className = 'menu__item';
-      const a = document.createElement('a');
-      const template = typeof latest.setThemeUrl === 'string' && latest.setThemeUrl.includes('__THEME__')
-        ? latest.setThemeUrl
-        : `/set_theme/${encodeURIComponent(item.id)}`;
-      a.className = 'menu__link';
-      a.href = template.replace('__THEME__', encodeURIComponent(item.id));
-      a.textContent = `${item.name}${item.limited ? ' · 限定' : ''}${item.id === latest.effective ? ' ✓' : ''}`;
-      if (item.id === latest.effective) {
-        li.className = 'menu__item menu__item--active';
-        if (typeof a.setAttribute === 'function') a.setAttribute('aria-current', 'true');
-      }
-      li.appendChild(a);
-      items.push(li);
+    const left = document.querySelector('.footer__extra-left');
+    const host = left?.querySelector(':scope > ol, :scope > ul') || left || document.querySelector('.footer__extra-link');
+    const trigger = host?.querySelector(triggerSelector);
+    // Tether parks the menu outside the document until the first hover.
+    // A visible, initialized trigger is sufficient even while the list is detached.
+    const label = trigger?.querySelector('span') || trigger;
+    const native = trigger?.classList.contains('dropdown') && label.getBoundingClientRect().width > 0
+      && getComputedStyle(label).visibility === 'visible' && getComputedStyle(trigger).opacity !== '0';
+    if (fallback && (native || fallback.parentNode !== host)) {
+      fallback.remove();
+      fallback = null;
     }
-    list.replaceChildren(...items);
+    if (host && !native && !fallback) {
+      fallback = document.createElement(host.matches('ol, ul') ? 'li' : 'span');
+      fallback.id = 'hts-footer-theme';
+      fallback.className = 'footer__extra-link-item';
+      const rules = document.createElement('style');
+      rules.textContent = `
+        .footer ${triggerSelector}:not(.dropdown) { display: none !important }
+        #hts-footer-theme { display: inline-block !important; visibility: visible !important }
+        #hts-footer-theme select { display: inline-block; width: auto; max-width: 14em;
+          margin: 0; padding: 0 4px; height: 2em; font: inherit; cursor: pointer;
+          color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px }
+        #hts-footer-theme option { color: CanvasText; background: Canvas }
+      `;
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', '切换主题');
+      select.onchange = () => location.assign(select.value);
+      fallback.append(rules, '主题 ', select);
+      host.appendChild(fallback);
+    }
+    const select = fallback?.querySelector('select');
+    if (!list && !select) return;
+    const template = typeof latest.setThemeUrl === 'string' && latest.setThemeUrl.includes('__THEME__')
+      ? latest.setThemeUrl : '/set_theme/__THEME__';
+    const signature = JSON.stringify([latest.themes, latest.effective, template]);
+    for (const target of [list, select]) {
+      if (!target || rendered.get(target) === signature) continue;
+      const items = [];
+      for (const item of latest.themes) {
+        if (!item || typeof item.id !== 'string' || typeof item.name !== 'string') continue;
+        const href = template.replace('__THEME__', encodeURIComponent(item.id));
+        const active = item.id === latest.effective;
+        const name = `${item.name}${item.limited ? ' · 限定' : ''}`;
+        if (target === select) {
+          items.push(new Option(name, href, active, active));
+          continue;
+        }
+        const li = document.createElement('li');
+        li.className = active ? 'menu__item menu__item--active' : 'menu__item';
+        const a = document.createElement('a');
+        a.className = 'menu__link';
+        a.href = href;
+        a.textContent = name + (active ? ' ✓' : '');
+        if (active) a.setAttribute('aria-current', 'true');
+        li.appendChild(a);
+        items.push(li);
+      }
+      target.replaceChildren(...items);
+      rendered.set(target, signature);
+    }
   }
-  function menuReady() { renderThemeMenu(); }
+
+  function observeFooter() {
+    // Hydro attaches dropdowns to body and replaces the footer under #panel.
+    // Avoid watching editor or problem content inside the main page.
+    observer.disconnect();
+    observer.observe(document.body, { childList: true });
+    const panel = document.getElementById('panel');
+    if (panel) observer.observe(panel, { childList: true });
+    const footer = document.querySelector('.footer');
+    if (footer) observer.observe(footer, {
+      childList: true, subtree: true, attributeFilter: ['class', 'style', 'hidden'],
+    });
+  }
+  function menuReady() {
+    observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          if (record.target.matches(triggerSelector)) return renderThemeMenu();
+          continue;
+        }
+        for (const node of [...record.addedNodes, ...record.removedNodes]) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches('#panel, .footer')) {
+            observeFooter();
+            return renderThemeMenu();
+          }
+          if (node.matches(triggerSelector + ', .footer__extra-left, .footer__extra-link, #menu-footer-theme')
+            || node.querySelector('#menu-footer-theme')) return renderThemeMenu();
+        }
+      }
+    });
+    observeFooter();
+    renderThemeMenu();
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', menuReady, { once: true });
   else menuReady();
+  window.addEventListener('resize', renderThemeMenu);
+  window.addEventListener('load', renderThemeMenu);
 
   function apply(data) {
     if (!['light', 'dark'].includes(data.theme) || typeof data.css !== 'string' || !Number.isFinite(data.refreshIn)) {
@@ -85,6 +165,7 @@
     } catch {
       if (!disposed) {
         style.remove();
+        renderThemeMenu();
         timer = window.setTimeout(sync, 30000);
       }
     } finally {
@@ -101,6 +182,10 @@
   window.addEventListener('hydro-theme-studio-saved', sync);
   Reflect.set(window, key, () => {
     disposed = true;
+    observer?.disconnect();
+    fallback?.remove();
+    window.removeEventListener('resize', renderThemeMenu);
+    window.removeEventListener('load', renderThemeMenu);
     pending?.abort();
     window.clearTimeout(timer);
     document.removeEventListener('DOMContentLoaded', menuReady);

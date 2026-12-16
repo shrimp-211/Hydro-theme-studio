@@ -731,12 +731,21 @@ test('frontend: first paint, native classes, theme menu, refresh on save, expiry
   const timers = new Map(), events = new Map(), nodes = new Set();
   const listeners = { addEventListener(k, f) { events.set(k, f); }, removeEventListener(k) { events.delete(k); } };
   const menu = { children: [], replaceChildren(...items) { this.children = items; } };
+  let observerCallback, disconnected = false;
+  class MutationObserver {
+    constructor(callback) { observerCallback = callback; }
+    observe() { disconnected = false; }
+    disconnect() { disconnected = true; }
+  }
   const makeElement = tag => {
     const el = {
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      querySelector(selector) { return this.children.find(child => child.tagName === selector); },
       tagName: tag, className: '', textContent: '', href: '', attrs: {}, children: [], isConnected: false,
       appendChild(child) { this.children.push(child); return child; },
       setAttribute(k, v) { this.attrs[k] = v; },
-      remove() { this.isConnected = false; nodes.delete(this); },
+      remove() { this.isConnected = false; nodes.delete(this); if (this.parentNode) this.parentNode.children = []; },
     };
     return el;
   };
@@ -765,8 +774,10 @@ test('frontend: first paint, native classes, theme menu, refresh on save, expiry
   let response = { theme: 'light', css: '', refreshIn: 60000, effective: 'light', themes: [
     { id: 'light', name: 'Hydro 原生浅色' }, { id: 'dark', name: 'Hydro 原生深色' },
   ] };
-  const location = { pathname: '/' };
-  const env = vm.createContext({ window, document, location, AbortController, fetch: async url => {
+  const location = { pathname: '/', assign(href) { this.href = href; } };
+  const env = vm.createContext({ window, document, location, AbortController, MutationObserver,
+    Option: class { constructor(text, value, _, selected) { Object.assign(this, { text, value, selected }); } },
+    getComputedStyle: () => ({ visibility: 'visible', opacity: '1' }), fetch: async url => {
     assert.equal(url, '/current');
     return { ok: true, json: async () => response };
   } });
@@ -777,6 +788,33 @@ test('frontend: first paint, native classes, theme menu, refresh on save, expiry
   assert.equal(menu.children.length, 3);
   assert.equal(menu.children[2].children[0].href, '/set_theme/xmas-night');
   assert.match(menu.children[2].children[0].textContent, /暗夜·圣诞.*限定.*✓/);
+  // A desktop footer without a theme trigger still provides a working selector.
+  const host = {
+    children: [], matches: () => true, querySelector: () => null,
+    appendChild(child) { child.parentNode = this; this.children.push(child); },
+  };
+  document.querySelector = selector => selector === '.footer__extra-left' ? host : null;
+  document.getElementById = () => null;
+  events.get('resize')();
+  events.get('resize')();
+  assert.equal(host.children.length, 1);
+  const select = host.children[0].querySelector('select');
+  assert.equal(select.children[2].selected, true);
+  assert.match(select.children[2].text, /限定/);
+  select.value = select.children[1].value;
+  select.onchange();
+  assert.equal(location.href, '/set_theme/dark');
+  // Tether first detaches the list, then adds it to body on hover.
+  host.querySelector = selector => selector.startsWith(':scope') ? null : {
+    classList: { contains: () => true }, querySelector: () => null, getBoundingClientRect: () => ({ width: 70 }),
+  };
+  observerCallback([{ type: 'attributes', target: { matches: () => true } }]);
+  assert.equal(host.children.length, 0);
+  const moved = makeElement('ol');
+  document.getElementById = id => id === 'menu-footer-theme' ? moved : null;
+  observerCallback([{ addedNodes: [{ nodeType: 1, matches: () => false, querySelector: () => moved }], removedNodes: [] }]);
+  assert.equal(moved.children.length, 3);
+  document.getElementById = id => id === 'menu-footer-theme' ? menu : null;
   assert.equal(window.UserContext.theme, 'dark');
   await events.get('hydro-theme-studio-saved')();
   assert.equal(window.UserContext.theme, 'light');
@@ -806,6 +844,7 @@ test('frontend: first paint, native classes, theme menu, refresh on save, expiry
   assert.equal(menu.children.length, 1);
   window[Symbol.for('hydro.theme-studio.dispose')]();
   assert.equal(timers.size + nodes.size + events.size, 0);
+  assert.equal(disconnected, true);
 });
 
 function active(data, when) {
